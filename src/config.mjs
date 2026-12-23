@@ -77,6 +77,20 @@ export const THRESHOLDS = {
   jevMaxRetries: 1,
 };
 
+/**
+ * JEV_EFFORT=auto: abaixo de `at` (nota de raciocínio do Jev) usa low; a partir dele, `above`.
+ * `onFailure` é o nível para o qual o esforço sobe quando o turno falha (null: sobe o modelo).
+ * Calibração de 2026-12-22, 342 tarefas de resposta única: no haiku, high acertou 205 contra 180 do low
+ * nas notas >= 0,4 (p=0,0003); no sonnet nenhum nível mudou o acerto. Opus não foi calibrado aqui: o corte
+ * segue a medição da Anthropic (low 87,4% contra medium 92,8% em problemas difíceis).
+ */
+export const EFFORT_RULES = {
+  haiku: { at: 0.4, above: "high", onFailure: "high" },
+  sonnet: { at: Infinity, above: "low", onFailure: null },
+  opus: { at: 0.4, above: "medium", onFailure: "high" },
+  fable: { at: 0.4, above: "medium", onFailure: "high" },
+};
+
 export const CONTEXT_WINDOW_TOKENS = 200000;
 
 const COMPLEXITY_SCALE = [

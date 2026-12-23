@@ -110,3 +110,7 @@ Logged downgrades followed by a negative signal: 1/2 (50.0%)
 Logged upgrades followed by a negative signal: 0/1 (0.0%)
 Decision reasons under the policy: jev=4, low-confidence-no-downgrade/no-change=1, override=1
 ```
+
+## Effort
+
+Decision records carry `effort`, the level actually sent (`null` when the model does not accept it). With `JEV_EFFORT=auto`, an escalation whose `from` equals `to` and has `effort: "high"` raised effort, not the model. The replay does not read `effort`.

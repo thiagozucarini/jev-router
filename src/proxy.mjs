@@ -13,7 +13,7 @@ import {
   shouldUseExactModel,
 } from "./config.mjs";
 import { askJev } from "./router.mjs";
-import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak } from "./policy.mjs";
+import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak, chooseEffort, effortAutoEnabled } from "./policy.mjs";
 import { log } from "./log.mjs";
 import { writeDecision, writeStatus } from "./status.mjs";
 import {
@@ -28,7 +28,7 @@ import {
   parseUsage,
   pruneEvalLog,
 } from "./evallog.mjs";
-import { rankOf } from "./config.mjs";
+import { rankOf, EFFORT_RULES } from "./config.mjs";
 
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 const debug = (line) => process.env.JEV_DEBUG && log(line);
@@ -212,8 +212,15 @@ export function observeModel(state, current) {
 /** Short stable hash, so identifiers in the evaluation log are not raw session ids. */
 const shortHash = (text) => createHash("sha1").update(String(text)).digest("hex").slice(0, 12);
 
+/** O esforço que de fato sai: applyTier tira o campo dos modelos que não o aceitam. */
+function sentEffort(effort, tier, model) {
+  const probe = effort ? { output_config: { effort } } : {};
+  applyTier(probe, tier, model);
+  return probe.output_config?.effort ?? null;
+}
+
 /** The decision record for the evaluation log: metadata and Jev's factors, no prompt text. */
-export function decisionRecord({ conv, session, turnId, from, jev, chosen, decision, model, contextTokens, available, override, at = Date.now() }) {
+export function decisionRecord({ conv, session, turnId, from, jev, chosen, decision, model, contextTokens, available, override, effort = null, at = Date.now() }) {
   const step = rankOf(decision.tier) - rankOf(from);
   return {
     type: "decision",
@@ -235,6 +242,7 @@ export function decisionRecord({ conv, session, turnId, from, jev, chosen, decis
     contextTokens,
     available,
     override,
+    effort,
   };
 }
 
@@ -350,6 +358,8 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     : modelForTier(models, tier);
               state.tier = tier;
               state.model = model;
+              // Vale o turno inteiro: o cache sobrevive à troca de esforço (testado em 2026-12-22).
+              state.effort = effortAutoEnabled(env) ? chooseEffort(jev?.metrics?.reasoningRequired, tier) : null;
               // A correção já é a subida do turno.
               state.escalated = reason === "cheap-first-corrected";
               state.capStreak = 0;
@@ -377,6 +387,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     contextTokens,
                     available,
                     override: detectOverride(prompt),
+                    effort: sentEffort(state.effort ?? body.output_config?.effort, tier, model),
                   }),
                 );
               }
@@ -419,7 +430,16 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     triggers,
                     available: [...new Set(models.map((model) => model.tier))],
                   });
-                  if (up) {
+                  // Com o esforço automático, a primeira subida é de esforço e não gasta a subida de modelo.
+                  // Independe de `up`: no modelo de topo também há esforço para subir.
+                  const trouble = escalateInLoop({ tier: "haiku", escalated: false, signals: loopSignals, triggers, available: ["sonnet"] });
+                  const target = EFFORT_RULES[state.tier]?.onFailure;
+                  if (trouble && target && state.effort && state.effort !== target) {
+                    debug(`${key} loop escalation effort ${state.effort} -> high (${trouble.reason})`);
+                    state.turn?.escalations.push({ from: state.tier, to: state.tier, effort: "high", reason: trouble.reason, atRequest: state.turn.requests });
+                    state.effort = "high";
+                    if (cheapFirst) state.capStreak = 0;
+                  } else if (up) {
                     debug(`${key} loop escalation ${state.tier} -> ${up.tier} (${up.reason})`);
                     state.turn?.escalations.push({ from: state.tier, to: up.tier, reason: up.reason, atRequest: state.turn.requests });
                     state.tier = up.tier;
@@ -436,6 +456,8 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
             const tier = state.tier ?? current;
             const model = state.model ?? idOf(tier);
             debug(`${key} rewrite ${body.model} -> ${model}`);
+            // Antes do applyTier, que tira o campo dos modelos que não aceitam esforço.
+            if (state.effort) body.output_config = { ...body.output_config, effort: state.effort };
             applyTier(body, tier, model);
             // Publish what went out. Claude Code's UI shows the row you picked, not the tier
             // it resolved to, so the status line is the only place this is visible.

@@ -216,6 +216,7 @@ sub-agents are pinned separately. Routing is fail-open: Jev failure never blocks
 | `JEV_CODEX_LONG_MODEL` | Codex | Long model; defaults to `gpt-6-astra`. |
 | `JEV_EVAL_LOG` | Claude | Off by default. `1` (or a path) writes the evaluation log; see [Evaluation and replay](#evaluation-and-replay). |
 | `JEV_EVAL_RETENTION_DAYS` | Claude | Days of evaluation log kept; older lines are dropped at start-up. Default 30; `0` keeps everything. |
+| `JEV_EFFORT` | Claude | Off by default. `auto`: the router picks `output_config.effort` (low, medium, high) per turn from Jev's reasoning score, overriding the client setting; on repeated tool errors it raises effort before the model. |
 | `JEV_LOOP_ESCALATE` | Claude | Off by default. `1` or `error`: lifts a turn one tier mid-loop on a tool error; add `side-effect` (e.g. `error,side-effect`) to also lift on Bash/Write/Edit calls. |
 | `JEV_STATUS_RETENTION_DAYS` | Claude | Days before old status files are deleted. Default 7 (unchanged). |
 

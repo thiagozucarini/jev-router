@@ -1,4 +1,4 @@
-import { TIER_NAMES, THRESHOLDS as DEFAULT_THRESHOLDS, OVERRIDE_PATTERNS, rankOf } from "./config.mjs";
+import { TIER_NAMES, THRESHOLDS as DEFAULT_THRESHOLDS, OVERRIDE_PATTERNS, EFFORT_RULES, rankOf } from "./config.mjs";
 
 /** The tier the user named explicitly in the prompt, or null. */
 export function detectOverride(prompt) {
@@ -123,6 +123,16 @@ export function loopEscalationTriggers(env = process.env) {
   if (raw === "1") return ["error"];
   return raw.split(",").map((s) => s.trim()).filter((s) => s === "error" || s === "side-effect");
 }
+
+/** Nível de esforço pela nota de raciocínio do Jev (0 a 1); null sem nota, e o do cliente fica. */
+export function chooseEffort(reasoning, tier) {
+  const rule = EFFORT_RULES[tier];
+  if (!rule || typeof reasoning !== "number") return null;
+  return reasoning >= rule.at ? rule.above : "low";
+}
+
+/** Reads JEV_EFFORT: "auto" deixa o jev escolher o esforço por turno. Desligado por padrão. */
+export const effortAutoEnabled = (env = process.env) => env.JEV_EFFORT === "auto";
 
 /** Reads JEV_CHEAP_FIRST: "1" turns the cheap-first mode on. Off by default. */
 export const cheapFirstEnabled = (env = process.env) => env.JEV_CHEAP_FIRST === "1";
