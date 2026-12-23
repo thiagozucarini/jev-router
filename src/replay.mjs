@@ -96,7 +96,7 @@ export function replay(records, policy = {}) {
       cheapFirst,
       corrected: String(d.reason).startsWith("cheap-first-corrected"),
       firstTurn: !lastTier.has(d.conv),
-      thresholds: policy.thresholds,
+      thresholds: d.arm === "antigo" && !policy.thresholds ? { ...policy.thresholds, complexSonnetAt: Infinity } : policy.thresholds,
     });
     let tier = out.tier;
     if (triggers.length && o) {
@@ -139,6 +139,72 @@ export function replay(records, policy = {}) {
   r.costCurrent = Number(r.costCurrent.toFixed(4));
   r.costNew = Number(r.costNew.toFixed(4));
   return r;
+}
+
+/** Nota de raciocínio a partir da qual o pedido conta como difícil no sorteio. */
+const AB_HARD = 0.4;
+/** Turnos difíceis por braço antes da leitura única (SPEC.md, sorteio no uso real). */
+const AB_TARGET = 260;
+
+/** Resume o sorteio por braço. A unidade da comparação é a sessão: turnos dela não são independentes. */
+export function abReport(records, prices = DEFAULT_PRICES) {
+  const turns = joinTurns(records).filter((t) => t.outcome && t.decision.arm);
+  const arm = (list) => {
+    const units = new Map();
+    for (const t of list) {
+      const unit = t.decision.session ?? t.decision.conv;
+      if (!units.has(unit)) units.set(unit, []);
+      units.get(unit).push(negativeSignal(t.outcome) ? 1 : 0);
+    }
+    const rates = [...units.values()].map((v) => v.reduce((a, b) => a + b, 0) / v.length);
+    const n = rates.length;
+    const mean = n ? rates.reduce((a, b) => a + b, 0) / n : null;
+    const se = n > 1 ? Math.sqrt(rates.reduce((a, x) => a + (x - mean) ** 2, 0) / (n - 1) / n) : null;
+    return {
+      conversations: n,
+      turns: list.length,
+      negative: list.filter((t) => negativeSignal(t.outcome)).length,
+      corrections: list.filter((t) => t.outcome.userCorrected === true).length,
+      negativeByConversation: mean,
+      se,
+      cost: list.reduce((a, t) => a + (t.outcome.cost ?? turnCost(t.decision.tier, t.outcome.usage, t.decision.contextTokens, prices)), 0),
+    };
+  };
+  const group = (list) => ({
+    novo: arm(list.filter((t) => t.decision.arm === "novo")),
+    antigo: arm(list.filter((t) => t.decision.arm === "antigo")),
+  });
+  return { all: group(turns), hard: group(turns.filter((t) => t.decision.metrics?.reasoningRequired >= AB_HARD)) };
+}
+
+export function formatAb(r) {
+  const least = Math.min(r.hard.novo.turns, r.hard.antigo.turns);
+  // Leitura única (SPEC.md): antes da amostra completa, só o andamento.
+  if (least < AB_TARGET) {
+    return [
+      `Ainda não conclua nada: ${least} de ${AB_TARGET} turnos difíceis no braço menor.`,
+      ...["novo", "antigo"].map((n) => `  ${n}: ${r.all[n].conversations} sessões, ${r.all[n].turns} turnos (${r.hard[n].turns} difíceis)`),
+    ].join("\n");
+  }
+  const pc = (x) => (x == null ? "n/a" : `${(100 * x).toFixed(1)}%`);
+  const lines = ["Amostra completa: esta é a leitura."];
+  for (const [title, g] of [["Todos os turnos", r.all], [`Pedidos difíceis (nota >= ${AB_HARD})`, r.hard]]) {
+    lines.push(title);
+    for (const [name, a] of Object.entries(g)) {
+      lines.push(
+        `  ${name}: ${a.conversations} sessões, ${a.turns} turnos, sinal negativo ${a.negative} (média por sessão ${pc(a.negativeByConversation)}), ` +
+          `correções ${a.corrections}, custo de tabela US$ ${a.cost.toFixed(2)}` +
+          (a.turns ? ` (US$ ${(a.cost / a.turns).toFixed(3)} por turno)` : ""),
+      );
+    }
+    const { novo, antigo } = g;
+    if (novo.se != null && antigo.se != null) {
+      const d = novo.negativeByConversation - antigo.negativeByConversation;
+      const h = 1.96 * Math.hypot(novo.se, antigo.se);
+      lines.push(`  diferença novo - antigo: ${pc(d)} (intervalo de 95%: ${pc(d - h)} a ${pc(d + h)})`);
+    }
+  }
+  return lines.join("\n");
 }
 
 /** Loads a policy file: JSON ({thresholds, prices, loopEscalation}) or a module exporting the same and/or `decide`. */

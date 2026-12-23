@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { TIER_NAMES, THRESHOLDS as DEFAULT_THRESHOLDS, OVERRIDE_PATTERNS, EFFORT_RULES, rankOf } from "./config.mjs";
 
 /** The tier the user named explicitly in the prompt, or null. */
@@ -132,6 +133,15 @@ export function chooseEffort(reasoning, tier) {
 }
 
 /** Reads JEV_EFFORT: "auto" deixa o jev escolher o esforço por turno. Desligado por padrão. */
+/**
+ * JEV_AB=1: sorteio para comparar a regra nova com a antiga no uso real. O braço sai de um hash da
+ * unidade (sessão), então não muda quando o proxy reinicia. "antigo": sem esforço automático e sem o
+ * piso de sonnet. Desligado, devolve null.
+ */
+export const abArm = (unit, env = process.env) =>
+  // Sem sessão (1º pedido do `claude -p`), sem log ou sem as duas regras ligadas, não há o que comparar.
+  env.JEV_AB === "1" && unit && env.JEV_EVAL_LOG && effortAutoEnabled(env) && cheapFirstEnabled(env) ? (createHash("sha1").update(String(unit)).digest()[0] & 1 ? "antigo" : "novo") : null;
+
 export const effortAutoEnabled = (env = process.env) => env.JEV_EFFORT === "auto";
 
 /** Reads JEV_CHEAP_FIRST: "1" turns the cheap-first mode on. Off by default. */

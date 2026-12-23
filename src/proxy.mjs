@@ -13,7 +13,7 @@ import {
   shouldUseExactModel,
 } from "./config.mjs";
 import { askJev } from "./router.mjs";
-import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak, chooseEffort, effortAutoEnabled } from "./policy.mjs";
+import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak, chooseEffort, effortAutoEnabled, abArm } from "./policy.mjs";
 import { log } from "./log.mjs";
 import { writeDecision, writeStatus } from "./status.mjs";
 import {
@@ -28,6 +28,7 @@ import {
   parseUsage,
   pruneEvalLog,
 } from "./evallog.mjs";
+import { turnCost } from "./replay.mjs";
 import { rankOf, EFFORT_RULES } from "./config.mjs";
 
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
@@ -220,7 +221,7 @@ function sentEffort(effort, tier, model) {
 }
 
 /** The decision record for the evaluation log: metadata and Jev's factors, no prompt text. */
-export function decisionRecord({ conv, session, turnId, from, jev, chosen, decision, model, contextTokens, available, override, effort = null, at = Date.now() }) {
+export function decisionRecord({ conv, session, turnId, from, jev, chosen, decision, model, contextTokens, available, override, effort = null, arm = null, at = Date.now() }) {
   const step = rankOf(decision.tier) - rankOf(from);
   return {
     type: "decision",
@@ -243,6 +244,7 @@ export function decisionRecord({ conv, session, turnId, from, jev, chosen, decis
     available,
     override,
     effort,
+    arm,
   };
 }
 
@@ -297,6 +299,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
       // Turn this request belongs to, when the evaluation log is on; read by the response side.
       let turnRef = null;
       let openingRequest = false;
+      let turnTier = null; // tier que atendeu este pedido, para o custo do turno
 
       if (/^\/v1\/messages/.test(req.url ?? "")) {
         try {
@@ -339,7 +342,10 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               const jev = await route({ prompt, current: currentModel, contextTokens, models });
               const chosen = models.find((model) => model.id === jev?.choice);
               const tierAnswer = jev && { ...jev, choice: chosen?.tier };
+              // Por sessão (subagentes e compactação mudam a chave da conversa, não a sessão).
+              const arm = abArm(sessionOf(body), env);
               const { tier, reason } = decide({
+                thresholds: arm === "antigo" ? { complexSonnetAt: Infinity } : undefined,
                 prompt,
                 jev: tierAnswer,
                 current,
@@ -359,7 +365,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               state.tier = tier;
               state.model = model;
               // Vale o turno inteiro: o cache sobrevive à troca de esforço (testado em 2026-12-22).
-              state.effort = effortAutoEnabled(env) ? chooseEffort(jev?.metrics?.reasoningRequired, tier) : null;
+              state.effort = arm !== "antigo" && effortAutoEnabled(env) ? chooseEffort(jev?.metrics?.reasoningRequired, tier) : null;
               // A correção já é a subida do turno.
               state.escalated = reason === "cheap-first-corrected";
               state.capStreak = 0;
@@ -388,6 +394,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     available,
                     override: detectOverride(prompt),
                     effort: sentEffort(state.effort ?? body.output_config?.effort, tier, model),
+                    arm,
                   }),
                 );
               }
@@ -451,6 +458,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               }
             }
             turnRef = state.turn;
+            turnTier = state.tier;
             // The sentinel is not a real model, so every routed request must be rewritten,
             // including follow-ups that reuse the tier chosen for the turn.
             const tier = state.tier ?? current;
@@ -566,7 +574,12 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                 first = false;
                 for (const [k, v] of Object.entries(parseUsage(c.toString("utf8")))) seen[k] = Math.max(seen[k] ?? 0, v);
               });
-              up.on("end", () => addUsage(turn, seen));
+              const tierSent = turnTier;
+              up.on("end", () => {
+                addUsage(turn, seen);
+                // Por resposta: o turno pode mudar de modelo, e a faixa de 100k do haiku é por pedido.
+                turn.cost = (turn.cost ?? 0) + turnCost(tierSent, seen, 0);
+              });
             }
             // Report the model the API itself says it used, so the routing can be confirmed
             // from the wire rather than trusted from our own decision log. Claude Code's UI

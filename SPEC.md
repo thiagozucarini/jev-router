@@ -53,3 +53,17 @@ McNemar exato: haiku low x high nas notas >= 0,4, 180 x 205 de 250 (p=0,0003); l
 Limites: cortes escolhidos nos mesmos dados (não validados em amostra nova), várias comparações sem correção, tarefas sem ferramentas; opus não calibrado aqui.
 
 "Pronto quando": o acerto não cai, mas o custo não é menor que o do `low` atual nos pedidos de haiku com nota >= 0,4, onde a regra paga mais para acertar mais. O critério de custo menor não foi cumprido.
+
+## Sorteio no uso real (2026-12-23)
+
+Objetivo: comparar a regra nova (esforço automático e início em sonnet no pedido difícil) com a antiga no uso real.
+
+- `JEV_AB=1` sorteia por sessão (a chave da conversa muda na compactação e nos subagentes), com um hash (estável após reiniciar o proxy).
+- Braço `novo`: comportamento atual. Braço `antigo`: sem troca de esforço (vale o `effortLevel` do usuário) e sem o piso de sonnet. Os consertos de defeito valem nos dois.
+- O log grava `arm` em cada decisão.
+- `jev-router ab` mostra, por braço, nos turnos com nota de raciocínio >= 0,4 e no total: conversas, turnos, sinal negativo, correções e custo de tabela.
+- Análise fixada antes: ler uma vez, quando cada braço tiver pelo menos 260 turnos com nota >= 0,4; comparar por sessão (turnos da mesma sessão não são independentes).
+
+Fora de escopo: medir se a tarefa ficou certa; mudar os cortes durante o sorteio.
+
+Pronto quando: `npm test` -> 0 falhas, com testes de braço estável, braço antigo sem esforço nem piso, `arm` no log e saída do `ab`.
