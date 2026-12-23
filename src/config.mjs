@@ -9,7 +9,7 @@ import { choice, score } from "@typesafe-ai/sdk";
  * (Haiku may also turn it off). Manual thinking budgets are rejected, so proxy.applyTier
  * rewrites them.
  */
-export const DOCS_CHECKED = "2026-12-22"; // data da última conferência com a documentação (conferir-modelos)
+export const DOCS_CHECKED = "2026-12-23"; // data da última conferência com a documentação (conferir-modelos)
 const COMMON = { contextTokens: 1_000_000, maxOutputTokens: 128_000 };
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 

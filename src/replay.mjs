@@ -148,11 +148,11 @@ const AB_TARGET = 260;
 
 /** Resume o sorteio por braço. A unidade da comparação é a sessão: turnos dela não são independentes. */
 export function abReport(records, prices = DEFAULT_PRICES) {
-  const turns = joinTurns(records).filter((t) => t.outcome && t.decision.arm);
+  const turns = joinTurns(records).filter((t) => t.outcome && t.decision.arm && t.decision.session);
   const arm = (list) => {
     const units = new Map();
     for (const t of list) {
-      const unit = t.decision.session ?? t.decision.conv;
+      const unit = t.decision.session;
       if (!units.has(unit)) units.set(unit, []);
       units.get(unit).push(negativeSignal(t.outcome) ? 1 : 0);
     }

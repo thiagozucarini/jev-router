@@ -75,7 +75,7 @@ test("braço novo: esforço automático e piso de sonnet", async (t) => {
 
 test("ab: resume por braço, por conversa, e separa os pedidos difíceis", () => {
   const turn = (arm, conv, n, hard, errors) => [
-    { type: "decision", turnId: `${conv}-${n}`, conv, arm, tier: "haiku", contextTokens: 1000, metrics: { reasoningRequired: hard ? 0.9 : 0.1 } },
+    { type: "decision", turnId: `${conv}-${n}`, conv, session: conv, arm, tier: "haiku", contextTokens: 1000, metrics: { reasoningRequired: hard ? 0.9 : 0.1 } },
     { type: "outcome", turnId: `${conv}-${n}`, toolErrors: errors, retries: 0, userCorrected: false, usage: { input_tokens: 1_000_000, output_tokens: 0 } },
   ];
   const r = abReport([
@@ -103,7 +103,7 @@ test("defeito: sem sessão, sem log ou sem as regras ligadas não há sorteio", 
 
 test("defeito: o custo do ab cobrava o turno inteiro no modelo inicial", () => {
   const r = abReport([
-    { type: "decision", turnId: "t", conv: "a", arm: "antigo", tier: "haiku" },
+    { type: "decision", turnId: "t", conv: "a", session: "s", arm: "antigo", tier: "haiku" },
     { type: "outcome", turnId: "t", toolErrors: 1, retries: 0, usage: { input_tokens: 10 }, cost: 8.1 },
   ]);
   assert.equal(r.all.antigo.cost, 8.1);
@@ -136,4 +136,16 @@ test("defeito: cada resposta é cobrada no modelo que a atendeu", async (t) => {
   const out = readEvalLog(log).find((r) => r.type === "outcome");
   // 5 respostas de 30k no haiku: 5 x 30000 x 0,1 / 1e6. Somadas, cairiam na faixa de 100k (5x mais caro).
   assert.equal(Number(out.cost.toFixed(4)), 0.015);
+});
+
+test("defeito: npm test herdava as variáveis JEV_* do usuário e gravava no log real", () => {
+  assert.deepEqual(Object.keys(process.env).filter((k) => k.startsWith("JEV_")), []);
+});
+
+test("defeito: decisão sem sessão (gravada por teste) entrava no sorteio", () => {
+  const r = abReport([
+    { type: "decision", turnId: "t", conv: "a", session: null, arm: "novo", tier: "haiku" },
+    { type: "outcome", turnId: "t", toolErrors: 0, retries: 0, usage: {} },
+  ]);
+  assert.equal(r.all.novo.turns, 0);
 });
