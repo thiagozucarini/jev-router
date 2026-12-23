@@ -177,7 +177,8 @@ test("proxy preserves Codex auth, picker, routing, and native decision output", 
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   t.after(() => upstream.close());
   const upstreamURL = `http://127.0.0.1:${upstream.address().port}`;
-  const statusId = `codex-test-${process.pid}`;
+  // Único por execução: o status fica em disco e o Windows reaproveita PIDs (history vinha com 2).
+  const statusId = `codex-test-${process.pid}-${Date.now()}`;
   let routeCalls = 0;
   const { port, close } = await startCodexProxy({
     chatgptBaseURL: `${upstreamURL}/backend-api/codex`,
