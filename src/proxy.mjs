@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { createHash } from "node:crypto";
+import { pipeline } from "node:stream";
 import { writeFileSync } from "node:fs";
 import {
   TIERS,
@@ -12,7 +13,7 @@ import {
   shouldUseExactModel,
 } from "./config.mjs";
 import { askJev } from "./router.mjs";
-import { decide, detectOverride, escalateInLoop, loopEscalationTriggers } from "./policy.mjs";
+import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak } from "./policy.mjs";
 import { log } from "./log.mjs";
 import { writeDecision, writeStatus } from "./status.mjs";
 import {
@@ -67,7 +68,9 @@ export function sanitizeSchema(node) {
  */
 export function newTurnPrompt(body) {
   if (!Array.isArray(body?.tools) || body.tools.length === 0) return null; // auxiliary call
-  const last = body?.messages?.[body.messages.length - 1];
+  // Claude Code may append hook context as trailing `system` messages; skip them.
+  const turns = (body?.messages ?? []).filter((m) => m?.role !== "system");
+  const last = turns[turns.length - 1];
   if (!last || last.role !== "user") return null;
   let text;
   if (typeof last.content === "string") {
@@ -93,8 +96,15 @@ export function applyTier(body, tierName, model = idOf(tierName)) {
   const tier = tierSpec(tierName);
   if (!tier) return body;
   body.model = model;
-  if (!tier.thinking) {
-    delete body.thinking;
+  // Haiku anterior à 5.5 (ex.: claude-haiku-4-5) não aceita thinking adaptativo: o catálogo da
+  // conta pode trazer esse ID no lugar do tier, então a decisão é pelo modelo, não só pelo tier.
+  const legacyHaiku = tierName === "haiku" && !/haiku-5/.test(String(model));
+  const disabled = body.thinking?.type === "disabled";
+  const thinkingOn = tier.thinking && !legacyHaiku && !disabled;
+  // Haiku 5.5 aceita thinking: {type:"disabled"}; apagar o campo deixaria o thinking ligado (default adaptativo).
+  const keepDisabled = disabled && tierName === "haiku" && !legacyHaiku;
+  if (!thinkingOn) {
+    if (!keepDisabled) delete body.thinking;
     // A context-management strategy that prunes thinking blocks is itself rejected once
     // thinking is gone, so it has to go with it.
     const edits = body.context_management?.edits;
@@ -103,10 +113,29 @@ export function applyTier(body, tierName, model = idOf(tierName)) {
       if (body.context_management.edits.length === 0) delete body.context_management;
     }
   }
-  if (!tier.effort && body.output_config) {
+  // Haiku 4.5 legado responde 400 a output_config.effort (verificado na API em 2026-12-22).
+  if ((!tier.effort || legacyHaiku) && body.output_config) {
     delete body.output_config.effort;
     if (Object.keys(body.output_config).length === 0) delete body.output_config;
   }
+  // Regras da Claude 5 (guias de migração oficiais, lidos em 2026-12-22):
+  // - sampling (temperature, top_p, top_k) dá 400 em todos os tiers;
+  // - thinking manual (enabled + budget_tokens) dá 400 em todos os tiers: Haiku passa a adaptive;
+  // - sonnet, opus e fable: thinking só pode ser adaptive (desligar ou between_tools dá 400);
+  // - sonnet, opus e fable: tool_choice any/tool dá 400. Vira auto: a chamada forçada vira escolha,
+  //   então quem chama tem de tratar um turno sem tool call.
+  // Prefill (última mensagem do assistant) também dá 400; não é tratado aqui (Claude Code não o envia).
+  delete body.temperature;
+  delete body.top_p;
+  delete body.top_k;
+  if (body.thinking && thinkingOn) {
+    if (tierName === "haiku") {
+      if (body.thinking.type === "enabled") body.thinking = { type: "adaptive" };
+    } else if (body.thinking.type !== "adaptive") {
+      delete body.thinking;
+    }
+  }
+  if (tierName !== "haiku" && ["any", "tool"].includes(body.tool_choice?.type)) body.tool_choice = { type: "auto" };
   return body;
 }
 
@@ -209,10 +238,19 @@ export function decisionRecord({ conv, session, turnId, from, jev, chosen, decis
   };
 }
 
+const isAnthropic = (upstreamURL) => new URL(upstreamURL).hostname === "api.anthropic.com";
+
+/** The "claude/" catalog prefix is a gateway (OmniRoute) convention; Anthropic itself answers 404 to it. */
+export function wireModel(id, upstreamURL) {
+  return typeof id === "string" && isAnthropic(upstreamURL) ? id.replace(/^claude\//, "") : id;
+}
+
 export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = askJev, env = process.env } = {}) {
   // Optional evaluation log and loop escalation; both off unless their variables are set.
   const evalCfg = evalConfig(env);
-  const triggers = loopEscalationTriggers(env);
+  const cheapFirst = cheapFirstEnabled(env);
+  // Cheap-first needs the tool-error escalation; it turns on by itself unless JEV_LOOP_ESCALATE is set.
+  const triggers = cheapFirst && env.JEV_LOOP_ESCALATE === undefined ? ["error"] : loopEscalationTriggers(env);
   if (evalCfg) pruneEvalLog(evalCfg);
   let turnSeq = 0;
   // Tier routed for each conversation's turn in flight, reused by its follow-up requests and
@@ -265,6 +303,10 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
           // choice beats the router. That also covers Claude Code's own cheap Haiku calls
           // for titles and summaries, which must never be pinned up to the session's tier.
           if (!isAuto(body.model)) {
+            const fallbackModel = env.JEV_FALLBACK_MODEL || "claude-fallback";
+            if (typeof body.model === "string" && /^claude-/.test(body.model) && body.model !== fallbackModel) {
+              body.model = `claude/${body.model}`;
+            }
             debug(`passthrough, user selected ${body.model}`);
             // Only a real agent turn reflects the user's choice. Claude Code's own auxiliary
             // calls carry no tools and must not flip the status line to manual mid-session.
@@ -295,6 +337,10 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                 current,
                 available,
                 contextTokens,
+                // 1º turno de verdade: proxy reiniciado ou conversa expulsa do Map não conta.
+                firstTurn: state.tier == null && (body.messages ?? []).filter((m) => m?.role === "user").length <= 1,
+                cheapFirst,
+                corrected: cheapFirst && isCorrection(prompt),
               });
               const model =
                 shouldUseExactModel(reason, chosen?.tier, tier)
@@ -304,7 +350,9 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     : modelForTier(models, tier);
               state.tier = tier;
               state.model = model;
-              state.escalated = false;
+              // A correção já é a subida do turno.
+              state.escalated = reason === "cheap-first-corrected";
+              state.capStreak = 0;
               const bodyHash = evalCfg ? shortHash(JSON.stringify(body.messages)) : null;
               if (evalCfg && state.turn && state.turn.lastHash === bodyHash) {
                 // The same opening request again: Claude Code retrying after an API error.
@@ -356,6 +404,10 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                   else addSignals(state.turn, signals);
                   state.turn.lastHash = hash;
                 }
+                // Cheap-first: sobe por incapacidade (2 continuações seguidas com erro de código ou de
+                // caminho, não de ambiente), no máximo uma vez por turno, até o teto opus.
+                if (cheapFirst) state.capStreak = capabilityStreak(state.capStreak ?? 0, signals);
+                const loopSignals = cheapFirst ? { ...signals, toolErrors: state.capStreak >= 2 ? 1 : 0 } : signals;
                 if (triggers.length) {
                   const models = claudeModels([...catalog.values()]).filter((model) =>
                     availableTiers().includes(model.tier),
@@ -363,7 +415,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                   const up = escalateInLoop({
                     tier: state.tier,
                     escalated: state.escalated,
-                    signals,
+                    signals: loopSignals,
                     triggers,
                     available: [...new Set(models.map((model) => model.tier))],
                   });
@@ -372,6 +424,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     state.turn?.escalations.push({ from: state.tier, to: up.tier, reason: up.reason, atRequest: state.turn.requests });
                     state.tier = up.tier;
                     state.model = modelForTier(models, up.tier);
+                    if (cheapFirst) state.capStreak = 0;
                     state.escalated = true;
                   }
                 }
@@ -394,6 +447,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               writeDecision(sessionOf(body) || key, { tier, ...fresh, at: Date.now() });
             }
           }
+          body.model = wireModel(body.model, upstreamURL);
           out = Buffer.from(JSON.stringify(body));
         } catch (err) {
           debug(`passthrough, could not process body: ${err.message}`);
@@ -413,73 +467,111 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
       // The evaluation log reads token usage out of the response, which needs it uncompressed.
       if (turnRef) delete headers["accept-encoding"];
       const sentAt = Date.now();
-      const upstream = transport.request(
-        {
-          hostname: target.hostname,
-          port: target.port || undefined,
-          path: `${target.pathname.replace(/\/$/, "")}${req.url}`,
-          method: req.method,
-          headers,
-        },
-        (up) => {
-          const isModels = req.method === "GET" && /^\/v1\/models(?:\?|$)/.test(req.url ?? "");
-          if (isModels) {
-            const chunks = [];
-            up.on("data", (chunk) => chunks.push(chunk));
-            up.on("end", () => {
-              const data = Buffer.concat(chunks);
-              try {
-                for (const model of JSON.parse(data.toString()).data ?? []) {
-                  if (tierOf(model?.id)) catalog.set(model.id, model);
+      const sendUpstream = (payload, allowFallback) => {
+        const upstream = transport.request(
+          {
+            hostname: target.hostname,
+            port: target.port || undefined,
+            path: `${target.pathname.replace(/\/$/, "")}${req.url}`,
+            method: req.method,
+            headers,
+          },
+          (up) => {
+            const isModels = req.method === "GET" && /^\/v1\/models(?:\?|$)/.test(req.url ?? "");
+            if (isModels) {
+              const chunks = [];
+              up.on("data", (chunk) => chunks.push(chunk));
+              // Resposta cortada: derruba o cliente em vez de deixá-lo esperando.
+              up.on("error", (e) => {
+                debug(`upstream cut: ${e.message}`);
+                res.destroy();
+              });
+              up.on("end", () => {
+                const data = Buffer.concat(chunks);
+                try {
+                  for (const model of JSON.parse(data.toString()).data ?? []) {
+                    const id = model?.id ?? "";
+                    if (
+                      (/^claude\/claude-/.test(id) || (!id.includes("/") && /^claude-/.test(id))) &&
+                      !/-(low|medium|high|xhigh)$/.test(id) &&
+                      tierOf(id)
+                    ) {
+                      catalog.set(id, model);
+                    }
+                  }
+                } catch (err) {
+                  debug(`could not read Claude model catalog: ${err.message}`);
                 }
-              } catch (err) {
-                debug(`could not read Claude model catalog: ${err.message}`);
+                const resHeaders = { ...up.headers };
+                delete resHeaders["content-length"];
+                res.writeHead(up.statusCode, resHeaders);
+                res.end(data);
+              });
+              return;
+            }
+            const fallbackModel = env.JEV_FALLBACK_MODEL || "claude-fallback";
+            if (
+              allowFallback &&
+              // The default fallback id only exists on a gateway.
+              (env.JEV_FALLBACK_MODEL || !isAnthropic(upstreamURL)) &&
+              req.method === "POST" &&
+              /^\/v1\/messages(?:\?|$)/.test(req.url ?? "") &&
+              [400, 402, 404, 429, 500, 502, 503, 529].includes(up.statusCode)
+            ) {
+              try {
+                const retryBody = JSON.parse(payload.toString("utf8"));
+                if (retryBody && retryBody.model !== fallbackModel) {
+                  debug(`upstream ${up.statusCode} for ${retryBody.model} -> fallback ${fallbackModel}`);
+                  up.resume();
+                  retryBody.model = fallbackModel;
+                  sendUpstream(Buffer.from(JSON.stringify(retryBody)), false);
+                  return;
+                }
+              } catch {
+                // Fall through to normal response if body cannot be parsed.
               }
-              const headers = { ...up.headers };
-              delete headers["content-length"];
-              res.writeHead(up.statusCode, headers);
-              res.end(data);
-            });
-            return;
-          }
-          res.writeHead(up.statusCode, up.headers);
-          if (turnRef) {
-            const turn = turnRef;
-            if (up.statusCode >= 400) turn.apiErrors += 1;
-            let first = true;
-            // A stream repeats usage fields (message_start, then cumulative message_delta), so
-            // keep the largest value of each per response and add it to the turn once.
-            const seen = {};
-            up.on("data", (c) => {
-              if (first && openingRequest) turn.ttfbMs = Date.now() - sentAt;
-              first = false;
-              for (const [k, v] of Object.entries(parseUsage(c.toString("utf8")))) seen[k] = Math.max(seen[k] ?? 0, v);
-            });
-            up.on("end", () => addUsage(turn, seen));
-          }
-          // Report the model the API itself says it used, so the routing can be confirmed
-          // from the wire rather than trusted from our own decision log. Claude Code's UI
-          // always shows the model it asked for, never the one we rewrote to.
-          if (process.env.JEV_DEBUG) {
-            let seen = false;
-            up.on("data", (c) => {
-              if (seen) return;
-              const m = /"model"\s*:\s*"([^"]+)"/.exec(c.toString("utf8"));
-              if (!m) return;
-              seen = true;
-              debug(`${up.statusCode} served by ${m[1]}`);
-            });
-          }
-          up.pipe(res);
-        },
-      );
-      upstream.on("error", (e) => {
-        debug(`upstream error: ${e.message}`);
-        if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { message: e.message } }));
-      });
-      if (out.length) upstream.write(out);
-      upstream.end();
+            }
+            res.writeHead(up.statusCode, up.headers);
+            if (turnRef) {
+              const turn = turnRef;
+              if (up.statusCode >= 400) turn.apiErrors += 1;
+              let first = true;
+              // A stream repeats usage fields (message_start, then cumulative message_delta), so
+              // keep the largest value of each per response and add it to the turn once.
+              const seen = {};
+              up.on("data", (c) => {
+                if (first && openingRequest) turn.ttfbMs = Date.now() - sentAt;
+                first = false;
+                for (const [k, v] of Object.entries(parseUsage(c.toString("utf8")))) seen[k] = Math.max(seen[k] ?? 0, v);
+              });
+              up.on("end", () => addUsage(turn, seen));
+            }
+            // Report the model the API itself says it used, so the routing can be confirmed
+            // from the wire rather than trusted from our own decision log. Claude Code's UI
+            // always shows the model it asked for, never the one we rewrote to.
+            if (process.env.JEV_DEBUG) {
+              let seen = false;
+              up.on("data", (c) => {
+                if (seen) return;
+                const m = /"model"\s*:\s*"([^"]+)"/.exec(c.toString("utf8"));
+                if (!m) return;
+                seen = true;
+                debug(`${up.statusCode} served by ${m[1]}`);
+              });
+            }
+            // pipeline (e não pipe) destrói a resposta do cliente se a da API for cortada.
+            pipeline(up, res, (e) => e && debug(`upstream cut: ${e.message}`));
+          },
+        );
+        upstream.on("error", (e) => {
+          debug(`upstream error: ${e.message}`);
+          if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
+          res.end(JSON.stringify({ type: "error", error: { message: e.message } }));
+        });
+        if (payload.length) upstream.write(payload);
+        upstream.end();
+      };
+      sendUpstream(out, true);
     });
   });
 

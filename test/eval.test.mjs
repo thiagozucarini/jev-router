@@ -1,4 +1,5 @@
 import test from "node:test";
+import { idOf } from "../src/config.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -21,6 +22,9 @@ import { escalateInLoop, loopEscalationTriggers, decide } from "../src/policy.mj
 import { decisionRecord, startProxy } from "../src/proxy.mjs";
 import { replay, formatReport, successSignal, turnCost } from "../src/replay.mjs";
 import { retentionMs } from "../src/status.mjs";
+// The suite exercises the default routing. JEV_CHEAP_FIRST set in the user environment would
+// change it, so the tests pin it off; cheap-first has its own tests in cheapfirst.test.mjs.
+process.env.JEV_CHEAP_FIRST = "0";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(HERE, "fixtures", "eval-sample.jsonl");
@@ -93,8 +97,8 @@ test("continuation signals read tool errors and side-effect tools only", () => {
       { role: "user", content: [{ type: "tool_result", is_error: true, content: "boom" }, { type: "tool_result", content: "ok" }] },
     ],
   };
-  assert.deepEqual(continuationSignals(body), { toolResults: 2, toolErrors: 1, tools: ["Bash", "Read"], sideEffects: 1 });
-  assert.deepEqual(continuationSignals({ messages: [{ role: "user", content: "hi" }] }), { toolResults: 0, toolErrors: 0, tools: [], sideEffects: 0 });
+  assert.deepEqual(continuationSignals(body), { toolResults: 2, toolErrors: 1, capErrors: 1, tools: ["Bash", "Read"], sideEffects: 1 });
+  assert.deepEqual(continuationSignals({ messages: [{ role: "user", content: "hi" }] }), { toolResults: 0, toolErrors: 0, capErrors: 0, tools: [], sideEffects: 0 });
 });
 
 test("user corrections and usage are recognised", () => {
@@ -148,9 +152,9 @@ test("escalation happens once, never past opus, never into fable, never down", (
 });
 
 test("decide accepts a known override and threshold overrides without changing defaults", () => {
-  const base = { prompt: "", current: "opus", available: ALL, contextTokens: 50000, jev: { choice: "haiku", confidence: 0.95 } };
+  const base = { prompt: "", current: "opus", available: ALL, contextTokens: 50000, jev: { choice: "sonnet", confidence: 0.95 } };
   assert.equal(decide(base).tier, "opus", "default cache guard unchanged");
-  assert.equal(decide({ ...base, thresholds: { downgradeMaxContextTokens: 100000 } }).tier, "haiku");
+  assert.equal(decide({ ...base, thresholds: { downgradeMaxContextTokens: 100000 } }).tier, "sonnet");
   assert.equal(decide({ ...base, override: "sonnet" }).reason, "override");
   assert.equal(decide({ ...base, prompt: "use haiku", override: null }).tier, "opus", "a given null override skips detection");
 });
@@ -175,7 +179,7 @@ async function runLoop(env, t) {
   t.after(() => up.close());
   const { port, close } = await startProxy({
     upstreamURL: `http://127.0.0.1:${up.address().port}`,
-    route: async () => ({ choice: "claude-haiku-4-5-20251001", confidence: 0.95, ms: 1, metrics: { taskComplexity: 0.1 } }),
+    route: async () => ({ choice: idOf("haiku"), confidence: 0.95, ms: 1, metrics: { taskComplexity: 0.1 } }),
     env,
   });
   t.after(close);
@@ -198,14 +202,14 @@ async function runLoop(env, t) {
 
 test("proxy: without the variable a failing loop stays on the turn's tier", async (t) => {
   const seen = await runLoop({}, t);
-  assert.deepEqual(seen.slice(0, 2).map((b) => b.model), ["claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001"]);
+  assert.deepEqual(seen.slice(0, 2).map((b) => b.model), [idOf("haiku"), idOf("haiku")]);
 });
 
 test("proxy: JEV_LOOP_ESCALATE lifts the loop after a tool error and the eval log records it", async (t) => {
   const file = join(mkdtempSync(join(tmpdir(), "jev-eval-")), "eval.jsonl");
   const seen = await runLoop({ JEV_LOOP_ESCALATE: "error", JEV_EVAL_LOG: file }, t);
-  assert.equal(seen[0].model, "claude-haiku-4-5-20251001");
-  assert.equal(seen[1].model, "claude-sonnet-5", "escalated after the tool error");
+  assert.equal(seen[0].model, idOf("haiku"));
+  assert.equal(seen[1].model, idOf("sonnet"), "escalated after the tool error");
   const recs = readEvalLog(file);
   const [d1] = recs.filter((r) => r.type === "decision");
   const [o1] = recs.filter((r) => r.type === "outcome");
@@ -221,7 +225,8 @@ test("proxy: JEV_LOOP_ESCALATE lifts the loop after a tool error and the eval lo
 // ---------------------------------------------------------------- replay
 
 test("replaying the logged policy reproduces the logged tiers", () => {
-  const r = replay(readEvalLog(FIXTURE));
+  // O fixture foi gravado com o teto de 20 mil também para o haiku.
+  const r = replay(readEvalLog(FIXTURE), { thresholds: { downgradeToHaikuMaxContextTokens: 20000 } });
   assert.equal(r.turns, 6);
   assert.equal(r.withOutcome, 5);
   assert.equal(r.changed, 0);
@@ -232,7 +237,7 @@ test("replaying the logged policy reproduces the logged tiers", () => {
 });
 
 test("replaying a looser cache guard moves a turn down and lowers the estimate", () => {
-  const r = replay(readEvalLog(FIXTURE), { thresholds: { downgradeMaxContextTokens: 100000 } });
+  const r = replay(readEvalLog(FIXTURE), { thresholds: { downgradeMaxContextTokens: 100000, downgradeToHaikuMaxContextTokens: 100000 } });
   assert.equal(r.changed, 1);
   assert.equal(r.movedDown, 1);
   assert.ok(r.costNew < r.costCurrent);
@@ -253,7 +258,7 @@ test("success needs an outcome with no error, retry or correction", () => {
 
 test("cost uses list prices and falls back to the context size", () => {
   assert.equal(turnCost("opus", { input_tokens: 1e6 }, 0), 4);
-  assert.equal(turnCost("haiku", {}, 1e6), 0.1);
+  assert.equal(turnCost("haiku", {}, 1e6), 0.5); // prompt acima de 100k: faixa over-100k (pricing oficial 2026-12-22)
 });
 
 test("the replay CLI prints a report for the fixture", () => {

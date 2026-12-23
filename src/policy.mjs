@@ -37,7 +37,7 @@ function clampToAvailable(tier, available) {
  * @param {object} [input.thresholds]  overrides for THRESHOLDS (replay of an alternative policy)
  * @returns {{tier: string, reason: string, changed: boolean}}
  */
-export function decide({ prompt, jev, current, available, contextTokens = 0, override: given, thresholds }) {
+export function decide({ prompt, jev, current, available, contextTokens = 0, firstTurn = false, override: given, thresholds, cheapFirst = false, corrected = false }) {
   const THRESHOLDS = { ...DEFAULT_THRESHOLDS, ...thresholds };
   const settle = (tier, reason) => {
     const final = clampToAvailable(tier, available) ?? current;
@@ -47,6 +47,21 @@ export function decide({ prompt, jev, current, available, contextTokens = 0, ove
 
   const override = given !== undefined ? given : detectOverride(prompt);
   if (override) return settle(override, "override");
+
+  // Cheap-first (opt-in, JEV_CHEAP_FIRST=1): pedido simples começa em haiku; a partir de
+  // `complexSonnetAt` começa em sonnet (no experimento de 2026-12-22 o haiku perdeu nas tarefas difíceis).
+  // Prova ou gabarito no primeiro turno vai a opus; correção do usuário sobe um degrau; nunca desce.
+  if (cheapFirst) {
+    if (firstTurn && EXAM.test(prompt ?? "")) return settle("opus", "cheap-first-exam");
+    // O piso de sonnet vale só no 1º turno: aplicado em todo turno, a conversa longa ficava presa nele
+    // (simulação no log: +140% de custo, contra +60% só no 1º turno). No meio, sobe por erro ou correção.
+    const hard = firstTurn && jev?.metrics?.taskComplexity >= THRESHOLDS.complexSonnetAt;
+    const base = firstTurn || !TIER_NAMES.includes(current) ? (hard ? "sonnet" : "haiku") : current;
+    if (!corrected) return settle(base, hard ? "cheap-first-complex" : "cheap-first");
+    const up = TIER_NAMES[rankOf(base) + 1];
+    const ok = up && up !== "fable" && rankOf(up) <= rankOf("opus") && available.includes(up);
+    return settle(ok ? up : base, ok ? "cheap-first-corrected" : "cheap-first");
+  }
 
   if (!jev || !TIER_NAMES.includes(jev.choice)) return settle(current, "jev-unavailable");
 
@@ -58,7 +73,9 @@ export function decide({ prompt, jev, current, available, contextTokens = 0, ove
     if (rankOf(target) > ceiling) return settle(TIER_NAMES[ceiling], "low-confidence-capped");
   }
 
-  if (rankOf(target) < rankOf(current) && contextTokens > THRESHOLDS.downgradeMaxContextTokens) {
+  // First turn: this conversation has built no prompt cache yet, so there is nothing to lose.
+  const cacheLimit = target === "haiku" ? THRESHOLDS.downgradeToHaikuMaxContextTokens : THRESHOLDS.downgradeMaxContextTokens;
+  if (rankOf(target) < rankOf(current) && !firstTurn && contextTokens > cacheLimit) {
     return settle(current, "downgrade-not-worth-cache-rebuild");
   }
 
@@ -106,3 +123,12 @@ export function loopEscalationTriggers(env = process.env) {
   if (raw === "1") return ["error"];
   return raw.split(",").map((s) => s.trim()).filter((s) => s === "error" || s === "side-effect");
 }
+
+/** Reads JEV_CHEAP_FIRST: "1" turns the cheap-first mode on. Off by default. */
+export const cheapFirstEnabled = (env = process.env) => env.JEV_CHEAP_FIRST === "1";
+
+/** Prova ou questão de concurso: na escada só opus/low resolveu F1 nas duas repetições. */
+const EXAM = /\b(prova|quest[ãa]o|quest[õo]es|gabarito)\b/i;
+
+/** Erros de capacidade seguidos: zera quando uma continuação não tem erro de capacidade. */
+export const capabilityStreak = (prev, signals) => (signals?.capErrors > 0 ? prev + 1 : 0);

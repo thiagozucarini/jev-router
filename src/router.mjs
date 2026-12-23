@@ -6,7 +6,9 @@ import {
   questionForModels,
   THRESHOLDS,
 } from "./config.mjs";
+import { logCall, origemDaChamada } from "./callog.mjs";
 import { log } from "./log.mjs";
+import { maskPersonal } from "./mask.mjs";
 
 // The SDK's defaults (10s per attempt, 2 retries, no total budget) are far too slow for a
 // per-prompt hot path, so the timeout, retry count and an outer deadline are all pinned.
@@ -36,7 +38,7 @@ export async function askJev({ prompt, current, contextTokens, models }) {
   const deadline = setTimeout(() => abort.abort(), THRESHOLDS.jevDeadlineMs);
   const request = {
     state: {
-      request: prompt,
+      request: maskPersonal(prompt),
       session: { current_model: current, context_tokens: contextTokens },
       environment: { available_models: models.map((model) => model.id) },
     },
@@ -44,6 +46,7 @@ export async function askJev({ prompt, current, contextTokens, models }) {
   };
   try {
     const result = await getClient().systemOne(request, { signal: abort.signal });
+    logCall({ origem: origemDaChamada(), ok: true, ms: Date.now() - started });
     const { model: answer, task_complexity, reasoning_required, tool_complexity } = result.answers;
     return {
       ...answer,
@@ -58,6 +61,7 @@ export async function askJev({ prompt, current, contextTokens, models }) {
       ms: Date.now() - started,
     };
   } catch (err) {
+    logCall({ origem: origemDaChamada(), ok: false, ms: Date.now() - started, erro: err.message });
     log(`routing failed, keeping ${current}: ${err.message}`);
     return null;
   } finally {

@@ -9,12 +9,13 @@ import { rankOf, TIER_NAMES } from "./config.mjs";
 
 /**
  * Base prices per million tokens [input, output] and the cache-read multiplier, by tier.
- * Defaults are the Claude 5.5 / Fable 5.2 list prices from platform.claude.com model pages
- * (read 2026-12-09); override them with `prices` in the policy file. Cache writes are priced at
+ * Defaults are the Claude 5.6 / Haiku 5.5 / Fable 5.2 list prices from platform.claude.com
+ * pricing page (read 2026-12-22); override them with `prices` in the policy file. Cache writes are priced at
  * 2x input (1-hour cache, which Claude Code uses). Estimates only: a subscription is not billed per token.
  */
 export const DEFAULT_PRICES = {
-  haiku: { in: 0.1, out: 0.5, cacheRead: 0.1 },
+  // Haiku 5.5: prompts acima de 100.000 tokens pagam a faixa "over" (tabela de preços oficial).
+  haiku: { in: 0.1, out: 0.5, cacheRead: 0.1, over100k: { in: 0.5, out: 2.5 } },
   sonnet: { in: 2, out: 10, cacheRead: 0.05 },
   opus: { in: 4, out: 20, cacheRead: 0.05 },
   fable: { in: 8, out: 40, cacheRead: 0.025 },
@@ -23,9 +24,12 @@ const CACHE_WRITE = 2;
 
 /** Estimated USD of a turn's usage on a tier. Missing usage falls back to the context size. */
 export function turnCost(tier, usage, contextTokens, prices = DEFAULT_PRICES) {
-  const p = prices[tier];
-  if (!p) return 0;
+  const base = prices[tier];
+  if (!base) return 0;
   const u = usage && Object.keys(usage).length ? usage : { input_tokens: contextTokens ?? 0 };
+  // Faixa por tamanho do prompt: entrada + cache leitura + cache escrita (regra oficial do Haiku 5.5).
+  const prompt = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+  const p = base.over100k && prompt > 100000 ? { ...base, ...base.over100k } : base;
   return (
     ((u.input_tokens ?? 0) * p.in +
       (u.cache_read_input_tokens ?? 0) * p.in * p.cacheRead +
@@ -77,15 +81,21 @@ export function replay(records, policy = {}) {
   };
   for (const { decision: d, outcome: o } of turns) {
     if (o) r.withOutcome += 1;
-    const jev = d.jevTier ? { choice: d.jevTier, confidence: d.confidence } : null;
+    const jev = d.jevTier || d.metrics ? { choice: d.jevTier, confidence: d.confidence, metrics: d.metrics } : null;
+    // O modo da execução gravada sai da razão; sem isso o replay reavalia outra política.
+    const cheapFirst = String(d.reason).startsWith("cheap-first");
     const prev = lastTier.get(d.conv) ?? d.from;
     let out = decide({
-      prompt: "",
+      // O texto do pedido não vai para o log; a razão diz se o desvio por prova atuou.
+      prompt: String(d.reason).startsWith("cheap-first-exam") ? "prova" : "",
       jev,
       current: prev,
       available: d.available ?? TIER_NAMES,
       contextTokens: d.contextTokens ?? 0,
       override: d.override ?? null,
+      cheapFirst,
+      corrected: String(d.reason).startsWith("cheap-first-corrected"),
+      firstTurn: !lastTier.has(d.conv),
       thresholds: policy.thresholds,
     });
     let tier = out.tier;

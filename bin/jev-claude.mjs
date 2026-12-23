@@ -48,22 +48,47 @@ const savedModelBefore = readSavedModel();
  * replaces, but a status line the user configured themselves still takes priority: theirs
  * is a deliberate choice and silently overwriting it would be worse than showing nothing.
  */
-function statusLineArgs() {
-  if (process.env.JEV_NO_STATUSLINE) return [];
+function readClaudeSettingsEnv() {
   for (const dir of [join(process.cwd(), ".claude"), join(homedir(), ".claude")]) {
     try {
-      if (JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).statusLine) return [];
+      const parsed = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+      if (parsed?.env && typeof parsed.env === "object") return parsed.env;
     } catch {
-      // No settings file, or unreadable; nothing to preserve.
+      // Ignore missing or unreadable settings.
     }
   }
-  // Passed as a file rather than inline JSON: on Windows the args go through a shell, and a
-  // JSON string containing its own quotes does not survive that.
-  const command = `"${process.execPath}" "${join(HERE, "jev-statusline.mjs")}"`;
-  const file = join(tmpdir(), "jev-claude", "settings.json");
+  return {};
+}
+
+function proxySettingsArgs(proxyUrl) {
+  let hasUserStatusLine = Boolean(process.env.JEV_NO_STATUSLINE);
+  if (!hasUserStatusLine) {
+    for (const dir of [join(process.cwd(), ".claude"), join(homedir(), ".claude")]) {
+      try {
+        if (JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).statusLine) {
+          hasUserStatusLine = true;
+          break;
+        }
+      } catch {
+        // No settings file, or unreadable; nothing to preserve.
+      }
+    }
+  }
+  // `--settings` overrides ~/.claude/settings.json `env.ANTHROPIC_BASE_URL` so Claude Code
+  // talks to jev-router's local proxy first instead of jumping straight to OmniRoute.
+  const override = {
+    env: {
+      ANTHROPIC_BASE_URL: proxyUrl,
+    },
+  };
+  if (!hasUserStatusLine) {
+    const command = `"${process.execPath}" "${join(HERE, "jev-statusline.mjs")}"`;
+    override.statusLine = { type: "command", command };
+  }
+  const file = join(tmpdir(), "jev-claude", `settings-${process.pid}.json`);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command } }));
+    writeFileSync(file, JSON.stringify(override));
   } catch {
     return [];
   }
@@ -123,15 +148,27 @@ if (!claude) {
 }
 
 if (process.env.JEV_API_KEY || process.env.TYPESAFE_API_KEY) {
-  const { port, close } = await startProxy();
-  env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${port}`;
+  const settingsEnv = readClaudeSettingsEnv();
+  const upstreamURL =
+    process.env.JEV_UPSTREAM_URL ||
+    process.env.ANTHROPIC_BASE_URL ||
+    settingsEnv.ANTHROPIC_BASE_URL ||
+    "https://api.anthropic.com";
+  const { port, close } = await startProxy({
+    upstreamURL,
+  });
+  const proxyUrl = `http://127.0.0.1:${port}`;
+  env.ANTHROPIC_BASE_URL = proxyUrl;
+  if (!env.ANTHROPIC_AUTH_TOKEN && settingsEnv.ANTHROPIC_AUTH_TOKEN) {
+    env.ANTHROPIC_AUTH_TOKEN = settingsEnv.ANTHROPIC_AUTH_TOKEN;
+  }
   env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
   Object.assign(env, autoModelEnv());
   process.on("exit", () => {
     close();
     restoreSavedModel(savedModelBefore);
   });
-  args.push(...statusLineArgs());
+  args.push(...proxySettingsArgs(proxyUrl));
   if (process.env.JEV_DEBUG && process.stdout.isTTY) {
     process.stderr.write(`[jev] routing decisions -> ${LOG_FILE}\n`);
   }

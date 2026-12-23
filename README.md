@@ -193,7 +193,8 @@ One Jev call per fresh user turn selects a shared abstract tier:
 - explicit requests such as `use opus`, `use luna`, or `use strong` win;
 - failure, timeout, or an unrecognised Jev answer keeps the current model;
 - low confidence never downgrades and caps upgrades at the balanced tier;
-- large conversations refuse downgrades that would waste more prompt-cache work than they save;
+- large conversations refuse downgrades that would waste more prompt-cache work than they save (haiku: above 98,000 context tokens; other tiers: above 20,000);
+- with `JEV_CHEAP_FIRST=1`, a session opens on haiku, or on sonnet when Jev scores task complexity 0.3 or higher; later turns move up only on a user correction or repeated tool errors;
 - unavailable tiers step upward rather than silently choosing a weaker model;
 - the long tier is disabled unless `JEV_ALLOW_FABLE=1`.
 
@@ -223,7 +224,7 @@ directory, `~/.jev-router.env`, and the legacy `~/.jev-claude.env`.
 
 Tier definitions, Jev's question, confidence thresholds, and timeouts live in `src/config.mjs`.
 Both launchers send Jev the exact models in the signed-in account's native catalog, so model
-versions such as `claude-opus-4-8` and `claude-opus-5` remain separate choices. Static model
+versions such as `claude-opus-5-5` and `claude-opus-5-6` remain separate choices. Static model
 ids are used only until the CLI fetches its catalog.
 
 ## Evaluation and replay

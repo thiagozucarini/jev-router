@@ -74,6 +74,23 @@ export function readEvalLog(file) {
     });
 }
 
+// Errors that come from the environment (timeouts, network, permissions), not from the model's work.
+// Só frases de ambiente: termos soltos casavam com setTimeout, networkx, ./hooks/ e com testes que falhavam.
+const ENV_ERROR = new RegExp(
+  [
+    String.raw`\b(?:EACCES|EPERM|ENOSPC|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ECONNABORTED)\b`,
+    String.raw`\bpermissions? (?:was )?denied\b|haven't granted|\baccess (?:is )?denied\b`,
+    String.raw`\btimed out\b|\brequest timeout\b|\bnetwork (?:error|timeout|is unreachable)\b`,
+    String.raw`\brate[ -]limit(?:ed| exceeded| reached| error)?\b|overloaded_error|\bout of memory\b`,
+    String.raw`(?:^|\n)\s*(?:HTTP(?:\/[\d.]+)?|API Error:?|status code)\s*(?:429|5\d\d)\b`,
+    String.raw`\b(?:500 Internal Server|502 Bad Gateway|503 Service Unavailable|504 Gateway|529 Overloaded|429 Too Many)`,
+    String.raw`\b(?:tool use|request) was (?:rejected|interrupted|aborted)\b|user rejected|interrupted by user`,
+    String.raw`\b(?:PreToolUse|PostToolUse|UserPromptSubmit|Stop)\b[^\n]{0,40}\bhook\b|\bblocked by (?:a )?(?:hook|sandbox|policy)\b`,
+  ].join("|"),
+  "i",
+);
+const textOf = (b) => (typeof b?.content === "string" ? b.content : Array.isArray(b?.content) ? b.content.map((c) => c?.text ?? "").join(" ") : "");
+
 /**
  * What a tool-loop continuation request reveals about the step that just ran: how many tool
  * results came back, how many were errors, and which tools the assistant had called.
@@ -91,6 +108,8 @@ export function continuationSignals(body) {
   return {
     toolResults: results.length,
     toolErrors: results.filter((b) => b.is_error === true).length,
+    // Só a contagem é guardada; o texto do erro nunca sai daqui.
+    capErrors: results.filter((b) => b.is_error === true && !ENV_ERROR.test(textOf(b))).length,
     tools: calls,
     sideEffects: calls.filter((name) => SIDE_EFFECT_TOOLS.includes(name)).length,
   };

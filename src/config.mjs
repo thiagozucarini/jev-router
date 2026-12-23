@@ -5,14 +5,21 @@ import { choice, score } from "@typesafe-ai/sdk";
  * Model tiers, cheapest first. `id` is what goes into the API request body; `family` is the
  * substring used to recognise whatever model Claude Code asked for, which may be an older
  * version within the same tier such as `claude-sonnet-4-6`. The capability flags come from
- * the Agent SDK's model catalogue: Haiku supports neither adaptive thinking nor effort, so
- * those fields have to be stripped when routing down to it.
+ * the Agent SDK's model catalogue. Claude 5 tiers all take `effort`; thinking is adaptive
+ * (Haiku may also turn it off). Manual thinking budgets are rejected, so proxy.applyTier
+ * rewrites them.
  */
+export const DOCS_CHECKED = "2026-12-22"; // data da última conferência com a documentação (conferir-modelos)
+const COMMON = { contextTokens: 1_000_000, maxOutputTokens: 128_000 };
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+// Uma linha por modelo: a conferência diária (~/.claude/ferramentas/conferir-modelos) lê e edita estas linhas.
+// usd = [entrada, saída] por milhão de tokens; cacheHit = fração do preço de entrada nos acertos de cache.
 export const TIERS = [
-  { name: "haiku", id: "claude-haiku-4-5-20251001", family: "haiku", thinking: false, effort: false },
-  { name: "sonnet", id: "claude-sonnet-5", family: "sonnet", thinking: true, effort: true },
-  { name: "opus", id: "claude-opus-5", family: "opus", thinking: true, effort: true },
-  { name: "fable", id: "claude-fable-5-1", family: "fable", thinking: true, effort: true },
+  { ...COMMON, name: "haiku", id: "claude/claude-haiku-5-5", family: "haiku", thinking: true, effort: true, defaultEffort: "medium", minEffort: "low", usd: [0.1, 0.5], usdOver100k: [0.5, 2.5], cacheHit: 0.1 },
+  { ...COMMON, name: "sonnet", id: "claude/claude-sonnet-5-6", family: "sonnet", thinking: true, effort: true, defaultEffort: "medium", minEffort: "low", usd: [2, 10], cacheHit: 0.05 },
+  { ...COMMON, name: "opus", id: "claude/claude-opus-5-6", family: "opus", thinking: true, effort: true, defaultEffort: "medium", minEffort: "low", usd: [4, 20], cacheHit: 0.05 },
+  { ...COMMON, name: "fable", id: "claude/claude-fable-5-2", family: "fable", thinking: true, effort: true, defaultEffort: "high", minEffort: "low", usd: [8, 40], cacheHit: 0.025 },
 ];
 
 export const TIER_NAMES = TIERS.map((t) => t.name);
@@ -56,6 +63,10 @@ export const THRESHOLDS = {
    * downgrade only pays off while the conversation is still small.
    */
   downgradeMaxContextTokens: 20000,
+  /** Para o haiku a descida se paga bem acima disso; o teto é o degrau de preço dele em 100k. */
+  downgradeToHaikuMaxContextTokens: 98000,
+  /** Complexidade (0 a 1, dada pelo Jev) a partir da qual o cheap-first começa em sonnet. */
+  complexSonnetAt: 0.3,
   /**
    * Per-attempt Jev HTTP timeout and the hard wall-clock deadline for the whole routing
    * call. Measured: ~300-350ms warm, ~900-1000ms on the first call (TLS handshake), so the
