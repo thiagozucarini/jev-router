@@ -144,7 +144,7 @@ export function replay(records, policy = {}) {
 /** Nota de raciocínio a partir da qual o pedido conta como difícil no sorteio. */
 const AB_HARD = 0.4;
 /** Turnos difíceis por braço antes da leitura única (SPEC.md, sorteio no uso real). */
-const AB_TARGET = 260;
+const AB_TARGET = 450;
 
 /** Resume o sorteio por braço. A unidade da comparação é a sessão: turnos dela não são independentes. */
 export function abReport(records, prices = DEFAULT_PRICES) {

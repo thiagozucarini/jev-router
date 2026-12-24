@@ -62,7 +62,7 @@ Objetivo: comparar a regra nova (esforço automático e início em sonnet no ped
 - Braço `novo`: comportamento atual. Braço `antigo`: sem troca de esforço (vale o `effortLevel` do usuário) e sem o piso de sonnet. Os consertos de defeito valem nos dois.
 - O log grava `arm` em cada decisão.
 - `jev-router ab` mostra, por braço, nos turnos com nota de raciocínio >= 0,4 e no total: conversas, turnos, sinal negativo, correções e custo de tabela.
-- Análise fixada antes: ler uma vez, quando cada braço tiver pelo menos 260 turnos com nota >= 0,4; comparar por sessão (turnos da mesma sessão não são independentes).
+- Análise fixada antes: ler uma vez, quando cada braço tiver pelo menos 450 turnos com nota >= 0,4 (meta subida de 260 em 2026-12-23, antes de ver o resultado: turnos da mesma sessão se parecem, efeito de desenho 2,4; 450 detectam queda de 20,8% para 10,4%, com 80% de poder); comparar por sessão (turnos da mesma sessão não são independentes).
 
 Fora de escopo: medir se a tarefa ficou certa; mudar os cortes durante o sorteio.
 
