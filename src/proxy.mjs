@@ -364,7 +364,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     : modelForTier(models, tier);
               state.tier = tier;
               state.model = model;
-              // Vale o turno inteiro: o cache sobrevive à troca de esforço (testado em 2026-12-22).
+              // Vale o turno inteiro. Em sonnet e opus, trocar o esforço reescreve o cache do histórico (testado em 2026-12-24).
               state.effort = arm !== "antigo" && effortAutoEnabled(env) ? chooseEffort(jev?.metrics?.reasoningRequired, tier) : null;
               // A correção já é a subida do turno.
               state.escalated = reason === "cheap-first-corrected";

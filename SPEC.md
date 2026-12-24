@@ -38,7 +38,7 @@ E o relatório do passo 3 mostrar, por faixa, acerto não menor que o do esforç
 - O usuário autorizou os passos 1 a 5: gasto de API abaixo de US$ 15, envio dos enunciados públicos à TypeSafe e `JEV_EFFORT=auto` por cima do `effortLevel`.
 
 ## Passo 1, medido em 2026-12-22
-Mesmo prefixo, esforço low, high, low, medium, nos três modelos (claude-haiku-5-5, sonnet-5-6, opus-5-6): depois da primeira escrita, toda chamada leu o cache inteiro (ex.: opus, 33.031 tokens), no sistema e no histórico. Script: `research/runs/cascata-roteamento-fundamentos-172f73/experimento/cache.py`.
+Corrigido em 2026-12-24: a conclusão anterior (o cache sobrevive nos três modelos) estava errada, porque `cache.py` só punha em cache o prompt do sistema. Com histórico em cache, a primeira troca para cada nível reescreveu 18.026 de 31.559 tokens no claude-sonnet-5-6 e no claude-opus-5-6; só o prompt do sistema foi lido. No claude-haiku-5-5 o cache foi lido inteiro, mas o guia oficial dele diz que a troca invalida o cache das mensagens. A regra do Opus fica como está até o fim do sorteio, por decisão do usuário. Script: `research/runs/cascata-roteamento-fundamentos-172f73/experimento/cache_hist.py`.
 
 ## Passo 3, resultado (2026-12-22)
 342 tarefas de resposta única. Acertos por nível:
