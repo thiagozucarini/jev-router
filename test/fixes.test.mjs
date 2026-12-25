@@ -90,6 +90,23 @@ for (const [name, path, init] of [
   });
 }
 
+test("defeito: cliente que cancela antes da resposta da API não derruba o proxy (ERR_STREAM_UNABLE_TO_PIPE)", async (t) => {
+  const client = new AbortController();
+  let calls = 0;
+  const upstreamURL = await listen(t, (req, res) => {
+    calls += 1;
+    if (calls > 1) return res.end("{}");
+    client.abort();
+    setTimeout(() => res.end("{}"), 100);
+  });
+  const { port, close } = await startProxy({ upstreamURL, env: {} });
+  t.after(close);
+  const url = `http://127.0.0.1:${port}/v1/messages`;
+  await assert.rejects(fetch(url, { method: "POST", body: "{}", signal: client.signal }), { name: "AbortError" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal((await fetch(url, { method: "POST", body: "{}" })).status, 200);
+});
+
 test("defeito: a trava de cache precisa do contextTokens no proxy (faltava numa versão não commitada)", async (t) => {
   const seen = [];
   const upstreamURL = await listen(t, (req, res) => {

@@ -507,6 +507,12 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
             headers,
           },
           (up) => {
+            // O cliente cancelou antes da resposta: pipeline lançaria exceção e derrubaria o proxy.
+            if (res.destroyed) {
+              debug("client gone before upstream answered");
+              up.destroy();
+              return;
+            }
             const isModels = req.method === "GET" && /^\/v1\/models(?:\?|$)/.test(req.url ?? "");
             if (isModels) {
               const chunks = [];
