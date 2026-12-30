@@ -131,6 +131,12 @@ export function parseUsage(text) {
   return out;
 }
 
+/** The model name the API reports in a response chunk, or null. Used to log what served a turn. */
+export function servedModel(text) {
+  const m = /"model"\s*:\s*"([^"]+)"/.exec(text ?? "");
+  return m ? m[1] : null;
+}
+
 /** A fresh per-turn accumulator. */
 export function newTurn(id, at = Date.now()) {
   return {
@@ -146,6 +152,7 @@ export function newTurn(id, at = Date.now()) {
     ttfbMs: null,
     escalations: [],
     usage: {},
+    served: [],
     lastHash: null,
   };
 }

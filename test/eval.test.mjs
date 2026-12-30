@@ -17,6 +17,7 @@ import {
   parseUsage,
   pruneEvalLog,
   readEvalLog,
+  servedModel,
 } from "../src/evallog.mjs";
 import { escalateInLoop, loopEscalationTriggers, decide } from "../src/policy.mjs";
 import { decisionRecord, startProxy } from "../src/proxy.mjs";
@@ -87,6 +88,19 @@ test("an outcome record summarises the turn without the internal hash", () => {
   assert.equal(rec.userCorrected, true);
   assert.equal("lastHash" in rec, false);
   assert.equal(rec.turnId, "t-1");
+});
+
+// Regressão: o log gravava só o modelo pedido. Se o bloqueio de segurança trocar o modelo,
+// o registro tem de mostrar o modelo que respondeu (o que a API diz no próprio stream).
+test("the outcome record carries the model the API says served the turn", () => {
+  const chunk = 'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-opus-4-8","usage":{"input_tokens":5}}}\n';
+  assert.equal(servedModel(chunk), "claude-opus-4-8");
+  assert.equal(servedModel("event: ping\ndata: {}"), null);
+  const turn = newTurn("t-2", 1000);
+  assert.deepEqual(turn.served, []);
+  turn.served.push("claude-opus-4-8");
+  const rec = outcomeRecord("k", turn, { at: 2000 });
+  assert.deepEqual(rec.served, ["claude-opus-4-8"]);
 });
 
 test("continuation signals read tool errors and side-effect tools only", () => {

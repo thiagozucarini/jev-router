@@ -25,6 +25,7 @@ import {
   isCorrection,
   newTurn,
   outcomeRecord,
+  servedModel,
   parseUsage,
   pruneEvalLog,
 } from "./evallog.mjs";
@@ -590,14 +591,18 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
             // Report the model the API itself says it used, so the routing can be confirmed
             // from the wire rather than trusted from our own decision log. Claude Code's UI
             // always shows the model it asked for, never the one we rewrote to.
-            if (process.env.JEV_DEBUG) {
+            // Also kept on the turn (turn.served) so the eval log shows the model that answered,
+            // not only the one requested: a safeguard fallback can replace it.
+            const servedTurn = turnRef;
+            if (process.env.JEV_DEBUG || servedTurn) {
               let seen = false;
               up.on("data", (c) => {
                 if (seen) return;
-                const m = /"model"\s*:\s*"([^"]+)"/.exec(c.toString("utf8"));
-                if (!m) return;
+                const model = servedModel(c.toString("utf8"));
+                if (!model) return;
                 seen = true;
-                debug(`${up.statusCode} served by ${m[1]}`);
+                if (process.env.JEV_DEBUG) debug(`${up.statusCode} served by ${model}`);
+                if (servedTurn && !servedTurn.served.includes(model)) servedTurn.served.push(model);
               });
             }
             // pipeline (e não pipe) destrói a resposta do cliente se a da API for cortada.
