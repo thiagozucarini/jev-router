@@ -219,7 +219,7 @@ sub-agents are pinned separately. Routing is fail-open: Jev failure never blocks
 | `JEV_EFFORT` | Claude | Off by default. `auto`: the router picks `output_config.effort` (low, medium, high) per turn from Jev's reasoning score, overriding the client setting; on repeated tool errors it raises effort before the model. |
 | `JEV_AB` | Claude | Off by default. `1`: draws each session into the new routing or the old one (no automatic effort, no sonnet floor) to compare them with `jev-router ab`. Needs `JEV_EVAL_LOG`, `JEV_EFFORT=auto` and `JEV_CHEAP_FIRST=1`. |
 | `JEV_LOOP_ESCALATE` | Claude | Off by default. `1` or `error`: lifts a turn one tier mid-loop on a tool error; add `side-effect` (e.g. `error,side-effect`) to also lift on Bash/Write/Edit calls. |
-| `JEV_STATUS_RETENTION_DAYS` | Claude | Days before old status files are deleted. Default 7 (unchanged). |
+| `JEV_STATUS_RETENTION_DAYS` | Claude | Days before old status files are deleted. Default 7 (unchanged). Also applies to the per-conversation routing state (tier, model and effort, no prompt text) that lets a restarted proxy keep the model. |
 
 Existing environment variables have highest precedence, followed by `.env` in the launch
 directory, `~/.jev-router.env`, and the legacy `~/.jev-claude.env`.

@@ -15,7 +15,7 @@ import {
 import { askJev } from "./router.mjs";
 import { decide, detectOverride, escalateInLoop, loopEscalationTriggers, cheapFirstEnabled, capabilityStreak, chooseEffort, effortAutoEnabled, abArm } from "./policy.mjs";
 import { log } from "./log.mjs";
-import { writeDecision, writeStatus } from "./status.mjs";
+import { readStatus, writeDecision, writeStatus } from "./status.mjs";
 import {
   addSignals,
   addUsage,
@@ -256,6 +256,21 @@ export function wireModel(id, upstreamURL) {
   return typeof id === "string" && isAnthropic(upstreamURL) ? id.replace(/^claude\//, "") : id;
 }
 
+/**
+ * O estado da conversa fica também em disco, para sobreviver ao reinício do proxy e à saída do Map.
+ * Sem id de sessão não se grava: a chave seria só o texto, igual em conversas diferentes.
+ */
+function restoreState(key, session) {
+  const saved = session ? readStatus(`conv-${key}`) : null;
+  if (!availableTiers().includes(saved?.tier)) return { tier: null };
+  const { tier, model, effort, escalated } = saved;
+  return { tier, model, effort, escalated, restored: true };
+}
+
+function saveState(key, session, { tier, model, effort, escalated }) {
+  if (session && tier) writeStatus(`conv-${key}`, { tier, model, effort, escalated });
+}
+
 export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = askJev, env = process.env } = {}) {
   // Optional evaluation log and loop escalation; both off unless their variables are set.
   const evalCfg = evalConfig(env);
@@ -276,7 +291,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
   };
   if (evalCfg) process.once("exit", finishAll);
   const catalog = new Map();
-  const stateFor = (key) => {
+  const stateFor = (key, session) => {
     let s = convos.get(key);
     if (!s) {
       if (convos.size > 50) {
@@ -284,7 +299,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
         finishTurn(oldest, convos.get(oldest));
         convos.delete(oldest);
       }
-      convos.set(key, (s = { tier: null }));
+      convos.set(key, (s = restoreState(key, session)));
     }
     return s;
   };
@@ -327,7 +342,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
             }
           } else {
             const key = conversationKey(body);
-            const state = stateFor(key);
+            const state = stateFor(key, sessionOf(body));
             // What the prompt cache was built on, which is what a downgrade would discard.
             const current = state.tier ?? "opus";
             const prompt = newTurnPrompt(body);
@@ -338,7 +353,9 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                 availableTiers().includes(model.tier),
               );
               const available = [...new Set(models.map((model) => model.tier))];
-              const currentModel = state.model ?? modelForTier(models, current);
+              // O modelo gravado em disco pode ter saído do catálogo da conta.
+              const listed = !state.restored || !catalog.size || models.some((model) => model.id === state.model);
+              const currentModel = (listed && state.model) || modelForTier(models, current);
               const contextTokens = Math.round(JSON.stringify(body.messages).length / 4);
               const jev = await route({ prompt, current: currentModel, contextTokens, models });
               const chosen = models.find((model) => model.id === jev?.choice);
@@ -365,11 +382,13 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     : modelForTier(models, tier);
               state.tier = tier;
               state.model = model;
+              state.restored = false;
               // Vale o turno inteiro. Em sonnet e opus, trocar o esforço reescreve o cache do histórico (testado em 2026-12-24).
               state.effort = arm !== "antigo" && effortAutoEnabled(env) ? chooseEffort(jev?.metrics?.reasoningRequired, tier) : null;
               // A correção já é a subida do turno.
               state.escalated = reason === "cheap-first-corrected";
               state.capStreak = 0;
+              saveState(key, sessionOf(body), state);
               const bodyHash = evalCfg ? shortHash(JSON.stringify(body.messages)) : null;
               if (evalCfg && state.turn && state.turn.lastHash === bodyHash) {
                 // The same opening request again: Claude Code retrying after an API error.
@@ -455,6 +474,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     if (cheapFirst) state.capStreak = 0;
                     state.escalated = true;
                   }
+                  if (trouble) saveState(key, sessionOf(body), state);
                 }
               }
             }

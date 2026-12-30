@@ -67,3 +67,15 @@ Objetivo: comparar a regra nova (esforço automático e início em sonnet no ped
 Fora de escopo: medir se a tarefa ficou certa; mudar os cortes durante o sorteio.
 
 Pronto quando: `npm test` -> 0 falhas, com testes de braço estável, braço antigo sem esforço nem piso, `arm` no log e saída do `ab`.
+
+## Conserto durante o sorteio: modelo da conversa em disco (2026-12-30, 17:06)
+
+Defeito: o proxy guardava o modelo da conversa só na memória. Reiniciado, ou com mais de 50 conversas, ele esquecia o modelo e assumia opus.
+
+- O estado (camada, modelo, esforço e se já subiu no turno) vai para `<pasta temporária>/jev-claude/conv-<chave>.json`, sem texto do pedido. Vale o prazo de `JEV_STATUS_RETENTION_DAYS`.
+- Opus continua como padrão quando não há estado gravado, a camada não está liberada ou o pedido não traz id de sessão.
+- Vale nos dois braços do sorteio. **Na leitura do `ab`, separe os turnos de antes e de depois desta data.** Sessões abertas antes dela seguem com o código antigo até serem reabertas.
+
+Fora de escopo: conversa compactada ou retomada com outra chave (continua em opus); a regra da palavra "prova"; os cortes.
+
+Pronto quando: `npm test` -> 0 falhas, com os testes de `test/estado.test.mjs`.
