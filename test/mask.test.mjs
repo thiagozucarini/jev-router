@@ -48,3 +48,8 @@ test("aceita valor não texto sem quebrar", () => {
   assert.equal(maskPersonal(undefined), "");
   assert.equal(maskPersonal(42), "42");
 });
+
+// Defeito de 29/12/2026: só C:\\Users\\ era mascarado; o nome vazava em caminho com barra normal.
+test("mascara caminho de usuário com barra normal e do Git Bash", () => {
+  assert.equal(maskPersonal("abra c:/Users/Maria/a.txt e /c/Users/Maria/b.txt"), "abra ~/a.txt e ~/b.txt");
+});

@@ -9,7 +9,7 @@ const RULES = [
   [/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, "<cnpj>"],
   [/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "<cpf>"],
   [/\(\d{2}\)\s?9?\d{4}-?\d{4}|\b\d{2}\s?9?\d{4}-\d{4}\b/g, "<tel>"],
-  [/[A-Za-z]:\\Users\\[^\\\s]+/g, "~"],
+  [/(?:\b[a-z]:|\/[a-z])[\\/]+Users[\\/]+[^\\/\s]+/gi, "~"],
 ];
 
 // Nomes de pessoas ficam fora do repositório (dado pessoal não vai ao git): um por linha.
