@@ -64,6 +64,8 @@ Objetivo: comparar a regra nova (esforço automático e início em sonnet no ped
 - `jev-router ab` mostra, por braço, nos turnos com nota de raciocínio >= 0,4 e no total: conversas, turnos, sinal negativo, correções e custo de tabela.
 - Análise fixada antes: ler uma vez, quando cada braço tiver pelo menos 450 turnos com nota >= 0,4 (meta subida de 260 em 2026-12-23, antes de ver o resultado: turnos da mesma sessão se parecem, efeito de desenho 2,4; 450 detectam queda de 20,8% para 10,4%, com 80% de poder); comparar por sessão (turnos da mesma sessão não são independentes).
 
+- Prazo final, fixado em 2026-12-30 antes de ver o resultado: ler com 450 turnos difíceis por braço ou em 2027-01-15, o que vier primeiro. Se vier o prazo, a leitura usa `jev-router ab --json`, porque a saída comum só mostra o andamento abaixo de 450. O que a leitura decide está em `docs/2026-12-30 jev-router-criterio.md`.
+
 Fora de escopo: medir se a tarefa ficou certa; mudar os cortes durante o sorteio.
 
 Pronto quando: `npm test` -> 0 falhas, com testes de braço estável, braço antigo sem esforço nem piso, `arm` no log e saída do `ab`.
