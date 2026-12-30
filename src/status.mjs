@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,15 +29,25 @@ export function writeStatus(sessionId, status) {
   try {
     ensureDir();
     const file = fileFor(sessionId);
-    writeFileSync(file, JSON.stringify(status), { mode: FILE_MODE });
-    // `mode` only applies on creation; tighten files written by earlier versions too.
-    chmodSync(file, FILE_MODE);
+    // Escreve ao lado e troca: uma queda ou disco cheio no meio não apaga o estado anterior.
+    const next = `${file}.${process.pid}.tmp`;
+    try {
+      writeFileSync(next, JSON.stringify(status), { mode: FILE_MODE });
+      try {
+        renameSync(next, file);
+      } catch {
+        // O Windows recusa a troca enquanto outro processo lê o arquivo: grava direto, como antes.
+        writeFileSync(file, JSON.stringify(status), { mode: FILE_MODE });
+      }
+    } finally {
+      rmSync(next, { force: true });
+    }
     if (!pruned) {
       pruned = true;
       pruneStale();
     }
   } catch {
-    // Status display is cosmetic and must never interfere with a request.
+    // Status must never interfere with a request; without it, the conversation falls back to opus.
   }
 }
 
@@ -69,7 +79,7 @@ export function pruneStale(maxAgeMs = STALE_AFTER_MS, now = Date.now()) {
   let removed = 0;
   try {
     for (const name of readdirSync(DIR)) {
-      if (!name.endsWith(".json")) continue;
+      if (!/\.(json|tmp)$/.test(name)) continue;
       const file = join(DIR, name);
       try {
         if (now - statSync(file).mtimeMs > maxAgeMs) {

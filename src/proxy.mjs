@@ -30,7 +30,7 @@ import {
   pruneEvalLog,
 } from "./evallog.mjs";
 import { turnCost } from "./replay.mjs";
-import { rankOf, EFFORT_RULES } from "./config.mjs";
+import { rankOf, EFFORTS, EFFORT_RULES } from "./config.mjs";
 
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 const debug = (line) => process.env.JEV_DEBUG && log(line);
@@ -263,12 +263,19 @@ export function wireModel(id, upstreamURL) {
 function restoreState(key, session) {
   const saved = session ? readStatus(`conv-${key}`) : null;
   if (!availableTiers().includes(saved?.tier)) return { tier: null };
-  const { tier, model, effort, escalated } = saved;
-  return { tier, model, effort, escalated, restored: true };
+  const { tier, model, effort, escalated, capStreak } = saved;
+  return {
+    tier,
+    model: tierOf(model) === tier ? model : undefined,
+    effort: EFFORTS.includes(effort) ? effort : null,
+    escalated: escalated === true,
+    capStreak: Number.isInteger(capStreak) ? capStreak : 0,
+    restored: true,
+  };
 }
 
-function saveState(key, session, { tier, model, effort, escalated }) {
-  if (session && tier) writeStatus(`conv-${key}`, { tier, model, effort, escalated });
+function saveState(key, session, { tier, model, effort, escalated, capStreak }) {
+  if (session && tier) writeStatus(`conv-${key}`, { tier, model, effort, escalated, capStreak });
 }
 
 export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = askJev, env = process.env } = {}) {
@@ -444,6 +451,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                 }
                 // Cheap-first: sobe por incapacidade (2 continuações seguidas com erro de código ou de
                 // caminho, não de ambiente), no máximo uma vez por turno, até o teto opus.
+                const streak = state.capStreak;
                 if (cheapFirst) state.capStreak = capabilityStreak(state.capStreak ?? 0, signals);
                 const loopSignals = cheapFirst ? { ...signals, toolErrors: state.capStreak >= 2 ? 1 : 0 } : signals;
                 if (triggers.length) {
@@ -474,7 +482,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     if (cheapFirst) state.capStreak = 0;
                     state.escalated = true;
                   }
-                  if (trouble) saveState(key, sessionOf(body), state);
+                  if (trouble || state.capStreak !== streak) saveState(key, sessionOf(body), state);
                 }
               }
             }

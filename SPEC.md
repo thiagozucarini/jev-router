@@ -74,10 +74,12 @@ Pronto quando: `npm test` -> 0 falhas, com testes de braço estável, braço ant
 
 Defeito: o proxy guardava o modelo da conversa só na memória. Reiniciado, ou com mais de 50 conversas, ele esquecia o modelo e assumia opus.
 
-- O estado (camada, modelo, esforço e se já subiu no turno) vai para `<pasta temporária>/jev-claude/conv-<chave>.json`, sem texto do pedido. Vale o prazo de `JEV_STATUS_RETENTION_DAYS`.
+- O estado (camada, modelo, esforço, se já subiu no turno e erros seguidos) vai para `<pasta temporária>/jev-claude/conv-<chave>.json`, sem texto do pedido. Vale o prazo de `JEV_STATUS_RETENTION_DAYS`.
+- A gravação escreve ao lado e troca o arquivo, para uma queda no meio não apagar o estado anterior. Se o Windows recusar a troca, grava direto.
+- Modelo de outra camada ou esforço inexistente no arquivo é ignorado.
 - Opus continua como padrão quando não há estado gravado, a camada não está liberada ou o pedido não traz id de sessão.
 - Vale nos dois braços do sorteio. **Na leitura do `ab`, separe os turnos de antes e de depois desta data.** Sessões abertas antes dela seguem com o código antigo até serem reabertas.
 
-Fora de escopo: conversa compactada ou retomada com outra chave (continua em opus); a regra da palavra "prova"; os cortes.
+Fora de escopo: conversa compactada ou retomada com outra chave (continua em opus); a mesma sessão aberta em dois terminais (cada proxy segue a própria memória); modelo que sai do catálogo no meio de um turno reiniciado (corrige-se no turno seguinte); a regra da palavra "prova"; os cortes.
 
 Pronto quando: `npm test` -> 0 falhas, com os testes de `test/estado.test.mjs`.

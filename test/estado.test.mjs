@@ -1,7 +1,7 @@
 // Regressões de 2026-12-30: o proxy esquecia o modelo da conversa e assumia opus.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -117,4 +117,34 @@ test("o arquivo da conversa não guarda texto do pedido", async (t) => {
   const files = readdirSync(STATUS_DIR).filter((f) => f.startsWith("conv-"));
   assert.ok(files.length > 0);
   for (const f of files) assert.doesNotMatch(readFileSync(join(STATUS_DIR, f), "utf8"), /SECRETO/);
+});
+
+test("defeito: a gravação esvaziava o arquivo antes de escrever e uma queda no meio perdia o estado", () => {
+  writeStatus("atomica", { tier: "haiku" });
+  const file = join(STATUS_DIR, "atomica.json");
+  const old = join(STATUS_DIR, "atomica-antiga.txt");
+  // O segundo nome aponta para o mesmo arquivo: se a gravação for por troca, ele guarda o conteúdo antigo.
+  linkSync(file, old);
+  writeStatus("atomica", { tier: "sonnet" });
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).tier, "sonnet");
+  assert.equal(JSON.parse(readFileSync(old, "utf8")).tier, "haiku");
+  assert.deepEqual(readdirSync(STATUS_DIR).filter((f) => f.endsWith(".tmp")), []);
+});
+
+test("defeito: modelo de outra camada ou esforço inexistente no arquivo ia para a API", async (t) => {
+  const messages = [...first, ...loop(false)];
+  for (const [session, model] of [["modelo-numero", 7], ["modelo-trocado", "claude-opus-5-6"]]) {
+    const key = conversationKey({ metadata: { user_id: JSON.stringify({ session_id: session }) }, messages: first });
+    writeStatus(`conv-${key}`, { tier: "sonnet", model, effort: "banana" });
+    const sent = await (await proxy(t)).send(session, messages);
+    assert.match(String(sent.model), /sonnet/, session);
+    assert.notEqual(sent.output_config?.effort, "banana");
+  }
+});
+
+test("defeito: o reinício zerava a contagem de erros seguidos e atrasava a subida", async (t) => {
+  const { send } = await proxy(t);
+  await send("contagem", first);
+  await send("contagem", [...first, ...loop(true)]);
+  assert.match((await (await proxy(t)).send("contagem", [...first, ...loop(true), ...loop(true)])).model, /sonnet/);
 });
