@@ -59,7 +59,8 @@ test("stale status files are pruned and fresh ones kept", () => {
   writeFileSync(fresh, "{}");
   const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
   utimesSync(stale, old, old);
-  assert.ok(pruneStale() >= 1);
+  // The count is not asserted: STATUS_DIR is shared, and another process may prune the file first.
+  pruneStale();
   assert.equal(existsSync(stale), false);
   assert.equal(existsSync(fresh), true);
 });
