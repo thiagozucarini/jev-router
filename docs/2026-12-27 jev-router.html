@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>jev-router: roteamento de modelo por turno (2026-12-27)</title>
+<style>body{font-family:Segoe UI,Arial,sans-serif;max-width:1200px;margin:24px auto;color:#1d1d1f;line-height:1.45}
+figure{margin:0;overflow:auto} svg{max-width:100%;height:auto} table{border-collapse:collapse;font-size:.9em}
+th,td{border:1px solid #bbb;padding:3px 8px;text-align:left} th{background:#eee} pre{background:#f5f5f5;padding:8px;overflow:auto}
+.aviso{background:#fff3cd;border:1px solid #c9a227;padding:8px} table.leg td:first-child{white-space:nowrap}
+caption{text-align:left;font-weight:bold;padding:4px 0} blockquote{margin:6px 0;padding:4px 12px;border-left:4px solid #888;background:#f5f5f5}
+#interpretacao{background:#f0f7ff;border:1px solid #9bbbe0;padding:4px 16px;margin:12px 0}</style></head><body>
+<h1>jev-router: roteamento de modelo por turno (2026-12-27)</h1>
+<p class="aviso"><b>Confidencial por padrão.</b> Gerado localmente, sem internet. Não envie nem cole em site externo sem autorização.</p>
+<section id="interpretacao"><h2>Interpretação: o que este mapa diz</h2>
+<h3>O que o mapa mostra</h3>
+<p>O jev-router é um proxy local que escolhe, a cada turno novo, o modelo Claude (haiku, sonnet ou opus) que o Claude Code ou o Codex vai usar. A escolha passa por uma consulta ao Jev, serviço da TypeSafe. O mapa diz que a decisão de roteamento (<code>Decisão por turno</code>) e a máscara de dado pessoal estão no meio da cadeia, ainda pouco maduras, e que o desenvolvedor depende de dois itens de mercado: o Claude Code e o Codex (quase commodity) e o Jev (produto de terceiro).</p>
+<p>Resposta curta à pergunta de estratégia: o projeto vale como ferramenta própria de economia de custo, mas a parte que dá valor (a política e a medição) ainda é gênese. O maior risco não é técnico de desenho; é depender de um serviço externo que recebe o texto do prompt.</p>
+<p>Âncora: o Desenvolvedor (quem usa o Claude Code ou o Codex e precisa de custo menor sem perder qualidade).</p>
+<p>Faixas do mapa:</p>
+<ul>
+<li>Consumir (commodity): Node.js, Modelos Claude por camada, Login do CLI assinatura.</li>
+<li>Comprar ou usar produto: Claude Code e Codex, SDK TypeSafe, Jev da TypeSafe, Versão fixa do Jev.</li>
+<li>Construir (gênese e custom): Proxy de roteamento, Decisão por turno, Máscara de dado pessoal, Log de avaliação e replay, Registro de chamadas ao Jev, Linha de status e jev-explain, Testes automatizados.</li>
+</ul>
+<table><tr><th>Estágio</th><th>Componentes</th></tr><tr><td>Gênese</td><td>Log de avaliação e replay (0.30)</td></tr><tr><td>Custom</td><td>Decisão por turno (0.35), Proxy de roteamento (0.45), Máscara de dado pessoal (0.40), Registro de chamadas ao Jev (0.55), Testes automatizados (0.65)</td></tr><tr><td>Produto</td><td>Jev da TypeSafe (0.60), SDK TypeSafe (0.60), Versão fixa do Jev (0.62), Linha de status e jev-explain (0.55)</td></tr><tr><td>Commodity</td><td>Claude Code e Codex (0.80), Login do CLI assinatura (0.85), Modelos Claude por camada (0.90), Node.js (0.92)</td></tr></table>
+<p>Fonte das posições: são julgamento, com base nos arquivos citados na seção &quot;Evidência e julgamento&quot;.</p>
+<h3>Riscos e pontos de atenção</h3>
+<ol>
+<li>Privacidade do prompt. O texto do prompt vai ao serviço da TypeSafe em cada turno novo. O README (linha 284) diz: &quot;The user&#x27;s prompt text is sent to TypeSafe for the routing decision.&quot; A SRS (2.5, linha 384) trata isso como tratamento de dado pessoal pela LGPD se houver dado pessoal no texto. O componente <code>Máscara de dado pessoal</code> reduz o risco, mas o código que chama a máscara está em <code>src/router.mjs</code> linha 43, e as regras dela (<code>src/mask.mjs</code>) não foram lidas nesta análise. Consequência: vazamento de dado pessoal de terceiros a um fornecedor. Evidência: README linha 284; SRS linha 384; <code>src/router.mjs</code> linha 43.</li>
+</ol>
+<ol>
+<li>Dependência do Jev. O roteamento falha para o modelo atual se o Jev falhar (<code>src/router.mjs</code> linhas 65 a 68; README linha 202, &quot;Routing is fail-open&quot;). O risco é de economia, não de bloqueio: sem Jev, o custo volta ao padrão. Mas a versão do Jev está fixa em <code>jev-1.16.0</code> (<code>src/config.mjs</code> linha 56). Se a TypeSafe retirar essa versão, a consulta falha e o projeto deixa de economizar sem aviso. O mapa coloca o Jev em Produto (0.60): fornecedor de terceiro, sem controle nosso.</li>
+</ol>
+<ol>
+<li>Limiares sem medida recente. Os limiares de confiança (0.3, <code>src/config.mjs</code> linha 60) e de contexto (20.000 e 98.000 tokens, linhas 68 e 70) são calibrados com medidas antigas, citadas em <code>src/config.mjs</code> e na SRS 2.6 (linhas 403 a 406). Não houve medida nova nesta análise. Consequência: a política pode trocar de modelo no momento errado.</li>
+</ol>
+<ol>
+<li>Preço do replay desatualizado. Os preços padrão do replay foram lidos em 2026-12-09 (SRS linha 407). Qualquer estimativa de custo do <code>jev-router replay</code> usa esses números até serem conferidos de novo.</li>
+</ol>
+<ol>
+<li>Dado no disco. O <code>/jev-explain</code> guarda até 20 trocas com o texto do prompt em arquivo temporário, por 7 dias (README linhas 115 a 134). O teste de permissão de arquivo (RNF-10, SRS linha 708) é pulado no Windows, que é a plataforma de uso deste projeto. Consequência: o arquivo temporário pode ficar legível a outros usuários da máquina.</li>
+</ol>
+<ol>
+<li>Teste só em Windows com versões específicas. O README (linha 288) diz que o projeto foi testado no Windows com Claude Code v2.1.101 e Codex v0.154.0. Formatos de pedido do Claude Code e do Codex não são contrato público (README linha 286). Uma atualização do cliente pode quebrar o proxy sem aviso.</li>
+</ol>
+<ol>
+<li>Versão do SRS inconsistente. A SRS tem cabeçalho versão 1.3.0 (linha 3), mas a tabela de identificação diz &quot;Versão do documento 1.1.0&quot; (linha 30). O histórico (linhas 49 a 52) é o único lugar com 1.2.0 e 1.3.0. Corrigir antes de qualquer entrega formal.</li>
+</ol>
+<ol>
+<li>Mudanças não commitadas. A análise parte do pedido de que a versão fixa do Jev (<code>jev-1.16.0</code>), o cancelamento de cliente (commit 88e922c) e o isolamento do log no teste (commit 70aa833) estão na árvore de trabalho. Não verificado: o histórico do git não foi lido, por estar fora da lista de arquivos desta tarefa.</li>
+</ol>
+<h3>Movimentos esperados</h3>
+<ol>
+<li>Decisão por turno: de 0.35 para 0.55 (previsão, julgamento). Movimento de gênese para custom: a política já tem regras de camada, teste e replay; a tendência é ficar mais padronizada. Previsão só com a medida do replay sobre o log.</li>
+</ol>
+<ol>
+<li>Máscara de dado pessoal: de 0.40 para 0.60 (previsão, julgamento). Movimento de risco: a LGPD e a exigência de proteção do prompt tendem a exigir regras mais completas e testadas. Por isso a máscara sobe em visibilidade e maturidade.</li>
+</ol>
+<ol>
+<li>Log de avaliação e replay: de 0.30 para 0.55 (previsão, julgamento). Só sobe se o usuário ligar <code>JEV_EVAL_LOG=1</code> por alguns dias e usar o replay. Hoje a função é opt-in e desligada por padrão (README linha 217).</li>
+</ol>
+<ol>
+<li>O que não dá para prever: se a TypeSafe mantém a versão <code>jev-1.16.0</code>, se o preço do Jev muda e se o Claude Code muda o formato do pedido. Esses três pontos dependem de terceiros e não têm dado de tendência neste material.</li>
+</ol>
+<h3>O que fazer</h3>
+<ol>
+<li>Decide quem: o próprio usuário, como dono do projeto. Ação: antes de usar o roteamento com código de cliente ou dado pessoal, decidir se o texto do prompt pode ir à TypeSafe. Alternativa: manter <code>JEV_API_KEY</code> fora de sessões com dado pessoal e tratar o roteamento como opt-in.</li>
+</ol>
+<ol>
+<li>Ação: rodar <code>npm test</code> e anotar a saída antes de commit, para confirmar a contagem de testes que a SRS 1.3.0 afirma (157). Responsável: o usuário. Não executado nesta análise.</li>
+</ol>
+<ol>
+<li>Ação: revisar <code>src/mask.mjs</code> e os testes de máscara, e registrar o que a máscara cobre e o que não cobre (inclusive nomes de pessoas). Responsável: o usuário. Dependência: leitura do código fora desta análise.</li>
+</ol>
+<ol>
+<li>Ação: corrigir a versão na tabela de identificação da SRS (linha 30) para 1.3.0 antes de marcar qualquer requisito como aprovado. Responsável: o usuário.</li>
+</ol>
+<ol>
+<li>Ação: conferir preços do replay com a fonte oficial antes de usar o custo estimado para decidir política. Responsável: o usuário. Fonte primária: a página de preços da Anthropic citada na SRS, não lida aqui.</li>
+</ol>
+<ol>
+<li>Ação: manter <code>JEV_MODEL</code> fixo e acompanhar aviso de descontinuação da TypeSafe, sem trocar a versão sem medir de novo os limiares. Responsável: o usuário.</li>
+</ol>
+<ol>
+<li>Alternativa &quot;sair&quot; ou &quot;esperar&quot;: se a privacidade do prompt não puder ser garantida, a alternativa é desligar o roteamento e usar o modelo escolhido pelo usuário (fail-open já existe, mas ele não impede o envio). Decisão do usuário.</li>
+</ol>
+<h3>Evidência e julgamento</h3>
+<table><tr><th>Afirmação</th><th>Tipo</th><th>Onde conferir</th></tr><tr><td>O prompt vai à TypeSafe a cada turno novo</td><td>Evidência</td><td>README linha 284; <code>src/router.mjs</code> linha 43 (maskPersonal antes do envio)</td></tr><tr><td>Falha do Jev mantém o modelo atual</td><td>Evidência</td><td><code>src/router.mjs</code> linhas 65 a 68; README linha 202</td></tr><tr><td>Versão fixa do Jev é <code>jev-1.16.0</code></td><td>Evidência</td><td><code>src/config.mjs</code> linha 56; <code>src/router.mjs</code> linha 22</td></tr><tr><td>Limiares de confiança e de contexto</td><td>Evidência</td><td><code>src/config.mjs</code> linhas 60, 68, 70</td></tr><tr><td>Timeout de 1.500 ms e prazo de 3.000 ms</td><td>Evidência</td><td><code>src/config.mjs</code> linhas 78 a 79</td></tr><tr><td>Log de avaliação e escalada são opt-in</td><td>Evidência</td><td>README linhas 217 e 221; SRS linha 2.5, &quot;Funções novas&quot;</td></tr><tr><td>Arquivos de status com prompt, 7 dias de retenção</td><td>Evidência</td><td>README linhas 115 a 134</td></tr><tr><td>Teste de permissão pulado no Windows</td><td>Evidência</td><td>SRS linha 708</td></tr><tr><td>Preços do replay lidos em 2026-12-09</td><td>Evidência</td><td>SRS linha 407</td></tr><tr><td>Versão 1.1.0 na tabela de identificação da SRS</td><td>Evidência</td><td>SRS linha 30 e linha 3</td></tr><tr><td>Testado só em Windows, Claude Code v2.1.101</td><td>Evidência</td><td>README linha 288</td></tr><tr><td>Cancelamento do cliente no proxy evita derrubar o proxy</td><td>Evidência</td><td><code>src/proxy.mjs</code> linhas 510 a 515</td></tr><tr><td>Id do modelo sem prefixo <code>claude/</code> na Anthropic</td><td>Evidência</td><td><code>src/proxy.mjs</code> linhas 253 a 256</td></tr><tr><td>Posição de cada componente no eixo (visibilidade e maturidade)</td><td>Julgamento</td><td>arquivo <code>.owm</code>, seção de componentes</td></tr><tr><td>Movimentos previstos (0.35 para 0.55 etc.)</td><td>Julgamento</td><td>sem medida; depende de uso do log</td></tr><tr><td>Peso do Jev como produto de terceiro</td><td>Julgamento</td><td>README e SRS; sem contrato lido</td></tr><tr><td>Contagem de 157 testes e commits 88e922c e 70aa833</td><td>Não verificado</td><td>git e <code>npm test</code> não rodados nesta análise (fora da lista de leitura)</td></tr></table>
+<h3>Limites deste mapa</h3>
+<ul>
+<li>Não verificado: o código de <code>src/mask.mjs</code>, <code>src/policy.mjs</code>, <code>src/evallog.mjs</code>, <code>src/replay.mjs</code> e o histórico do git ficaram fora da lista de leitura. Por isso, o que essas partes fazem não entrou no mapa como fato.</li>
+<li>Não verificado: a versão atual do Jev, os preços e os limites da TypeSafe. Os valores são os do código e da SRS, não os do fornecedor.</li>
+<li>Não houve desafio externo: nenhuma pessoa de negócio testou o mapa.</li>
+<li>Resumido: as jogadas de liderança e a doutrina não foram analisadas (modo leve de mapa).</li>
+<li>Avisos de desenho: nenhum aviso do validador (0 erro, 0 aviso). Rótulos foram encurtados para não sobrepor.</li>
+<li>Ressalvas fixas: todo mapa é imperfeito; a posição é julgamento; o mapa guia e não decide.</li>
+</ul>
+<h3>Perguntas para desafiar o mapa</h3>
+<ol>
+<li>O prompt do desenvolvedor contém dado pessoal de terceiros com frequência? Se sim, a máscara cobre esses casos?</li>
+<li>Quanto do custo mensal de Claude Code cai com o roteamento? Há medida com o log ligado, ou só estimativa?</li>
+<li>Se a TypeSafe retirar <code>jev-1.16.0</code>, quanto tempo o projeto fica sem roteamento antes de alguém notar?</li>
+<li>O Claude Code mudou o formato de pedido nas últimas versões? Quem confere isso a cada atualização?</li>
+<li>Por que o log de avaliação continua desligado por padrão, se é a única forma de medir a economia?</li>
+<li>A posição do proxy (0.45) está certa? Ele é mesmo gênese, ou já é um produto estável para uso diário?</li>
+</ol></section>
+<h2>Desenho (cli-owm, parser do OnlineWardleyMaps)</h2><figure role="img" aria-label="Mapa de Wardley &#x27;jev-router: roteamento de modelo por turno (2026-12-27)&#x27; com 14 componentes; a tabela abaixo traz os mesmos dados em texto."><svg xmlns="http://www.w3.org/2000/svg" width="1205" height="887" viewBox="-35 -45 1205 887" version="1.1">
+<defs>
+  <linearGradient id="wardleyGradient" x1="0%" x2="100%" y1="0%" y2="0%">
+    <stop offset="0%" style="stop-color:rgb(196,196,196);stop-opacity:1"/>
+    <stop offset="0.3" style="stop-color:white;stop-opacity:1"/>
+    <stop offset="0.7" style="stop-color:white"/>
+    <stop offset="1" style="stop-color:rgb(196,196,196)"/>
+  </linearGradient>
+  <linearGradient id="arrowGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" style="stop-color:#ffffff;stop-opacity:1"/>
+    <stop offset="40%" style="stop-color:#808080;stop-opacity:1"/>
+    <stop offset="100%" style="stop-color:#808080;stop-opacity:1"/>
+  </linearGradient>
+  <pattern id="diagonalHatch" patternUnits="userSpaceOnUse" width="4" height="4">
+    <path d="M 3,-1 l 2,2 M 0,0 l 4,4 M -1,3 l 2,2" stroke="grey" stroke-width="1" opacity=".5"/>
+  </pattern>
+  <marker id="arrow" markerWidth="12" markerHeight="12" refX="15" refY="0" viewBox="0 -5 10 10" orient="0">
+    <path d="M0,-5L10,0L0,5" fill="red"/>
+  </marker>
+  <marker id="graphArrow" markerWidth="12" markerHeight="12" refX="9" refY="0" viewBox="0 -5 10 10" orient="0">
+    <path d="M0,-5L10,0L0,5" fill="black"/>
+  </marker>
+  <marker id="pipelineArrow" markerWidth="5" markerHeight="5" refX="9" refY="0" viewBox="0 -5 10 10" orient="0">
+    <path d="M0,-5L10,0L0,5" fill="black"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1100" height="750" fill="white" id="fillArea"/>
+<g id="valueChain" transform="translate(0,750) rotate(270)">
+  <line x1="0" y1="0" x2="750" y2="0" stroke="black" stroke-width="1" stroke-dasharray="2,2"/>
+  <line x1="0" y1="192.5" x2="750" y2="192.5" stroke="black" stroke-dasharray="2,2" stroke-width="1"/>
+  <line x1="0" y1="440" x2="750" y2="440" stroke="black" stroke-dasharray="2,2" stroke-width="1"/>
+  <line x1="0" y1="770" x2="750" y2="770" stroke="black" stroke-dasharray="2,2" stroke-width="1"/>
+  <text x="375" y="-8" text-anchor="middle" font-size="12px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Value Chain</text>
+</g>
+<g id="Evolution" transform="translate(0,750)">
+  <line x1="0" y1="0" x2="1098" y2="0" stroke="black" stroke-width="1" marker-end="url(#graphArrow)"/>
+  <text x="0" y="1em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Genesis</text>
+  <text x="197.5" y="1em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Custom-Built</text>
+  <text x="445" y="1em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Product</text>
+  <text x="445" y="2em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">(+rental)</text>
+  <text x="775" y="1em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Commodity</text>
+  <text x="775" y="2em" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">(+utility)</text>
+  <text x="1100" y="1.8em" text-anchor="end" font-size="11px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Evolution</text>
+</g>
+<line x1="550" y1="37.500000000000036" x2="880" y2="90" stroke="grey" stroke-width="1"/>
+<line x1="550" y1="37.500000000000036" x2="605" y2="254.99999999999997" stroke="grey" stroke-width="1"/>
+<line x1="880" y1="90" x2="495" y2="210.00000000000003" stroke="grey" stroke-width="1"/>
+<line x1="880" y1="90" x2="935" y2="525" stroke="grey" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="605" y2="262.5" stroke="red" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="660" y2="300" stroke="red" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="605" y2="435.00000000000006" stroke="grey" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="605" y2="390" stroke="red" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="605" y2="254.99999999999997" stroke="grey" stroke-width="1"/>
+<line x1="495" y1="210.00000000000003" x2="1012" y2="600" stroke="grey" stroke-width="1"/>
+<line x1="605" y1="262.5" x2="660" y2="337.49999999999994" stroke="red" stroke-width="1"/>
+<line x1="605" y1="262.5" x2="990" y2="562.5" stroke="red" stroke-width="1"/>
+<line x1="660" y1="300" x2="660" y2="337.49999999999994" stroke="red" stroke-width="1"/>
+<line x1="660" y1="337.49999999999994" x2="660" y2="487.5" stroke="grey" stroke-width="1"/>
+<line x1="660" y1="337.49999999999994" x2="682" y2="465" stroke="grey" stroke-width="1"/>
+<line x1="550" y1="37.500000000000036" x2="715" y2="450" stroke="grey" stroke-width="1"/>
+<line x1="385" y1="262.5" x2="605" y2="262.5" stroke="red" stroke-width="1" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<line x1="440" y1="300" x2="660" y2="300" stroke="red" stroke-width="1" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<line x1="330" y1="390" x2="605" y2="390" stroke="red" stroke-width="1" stroke-dasharray="5 5" marker-end="url(#arrow)"/>
+<text x="550" y="37.500000000000036" font-size="14px" font-weight="bold" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black" text-anchor="middle">Desenvolvedor</text>
+<circle cx="880" cy="90" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="885" y="80" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Claude Code e Codex</text>
+<circle cx="605" cy="254.99999999999997" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="610" y="244.99999999999997" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Linha de status e jev-explain</text>
+<circle cx="495" cy="210.00000000000003" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="500" y="200.00000000000003" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Proxy de roteamento</text>
+<circle cx="385" cy="262.5" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="390" y="252.5" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Decisão por turno</text>
+<circle cx="440" cy="300" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="445" y="290" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Máscara de dado pessoal</text>
+<circle cx="660" cy="337.49999999999994" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="665" y="327.49999999999994" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Jev da TypeSafe</text>
+<circle cx="660" cy="487.5" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="665" y="477.5" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">SDK TypeSafe</text>
+<circle cx="682" cy="465" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="687" y="455" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Versão fixa do Jev</text>
+<circle cx="605" cy="435.00000000000006" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="610" y="425.00000000000006" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Registro de chamadas ao Jev</text>
+<circle cx="330" cy="390" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="335" y="380" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Log de avaliação e replay</text>
+<circle cx="990" cy="562.5" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="995" y="552.5" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Modelos Claude por camada</text>
+<circle cx="935" cy="525" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="940" y="515" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Login do CLI assinatura</text>
+<circle cx="1012" cy="600" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="1017" y="590" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Node.js</text>
+<circle cx="715" cy="450" r="5" fill="white" stroke="black" stroke-width="1"/>
+<text x="720" y="440" font-size="14px" font-weight="normal" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">Testes automatizados</text>
+<circle cx="605" cy="262.5" r="5" fill="white" stroke="red" stroke-width="1"/>
+<text x="610" y="252.5" font-size="14px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="red">Decisão por turno</text>
+<circle cx="660" cy="300" r="5" fill="white" stroke="red" stroke-width="1"/>
+<text x="665" y="290" font-size="14px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="red">Máscara de dado pessoal</text>
+<circle cx="605" cy="390" r="5" fill="white" stroke="red" stroke-width="1"/>
+<text x="610" y="380" font-size="14px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="red">Log de avaliação e replay</text>
+
+<text x="0" y="-10" font-weight="bold" font-size="20px" font-family="&quot;Helvetica Neue&quot;,Helvetica,Arial,sans-serif" fill="black">jev-router: roteamento de modelo por turno (2026-12-27)</text>
+</svg><figcaption>Renderizado localmente pelo cli-owm.</figcaption></figure>
+<section id="legenda"><h2>Como ler este mapa</h2>
+<p>Um mapa de Wardley mostra <b>o que o usuário precisa</b> (no alto), <b>do que isso depende</b> (para baixo) e
+<b>quão maduro está cada pedaço</b> (da esquerda para a direita). Serve para decidir onde construir, comprar ou esperar.</p>
+<h3>Os dois eixos</h3>
+<ul>
+<li><b>Vertical (Value Chain, cadeia de valor):</b> quanto mais alto, mais perto e mais visível para o usuário. Embaixo
+ficam as peças de que ninguém fala, mas que sustentam o resto.</li>
+<li><b>Horizontal (Evolution, evolução):</b> quanto mais à direita, mais maduro e padronizado.</li>
+</ul>
+<table class="leg"><caption>Estágios de evolução (faixa do eixo horizontal)</caption>
+<tr><th>Estágio</th><th>Faixa</th><th>Como é</th><th>Como se trata</th></tr>
+<tr><td>I Gênese</td><td>0,00 a 0,17</td><td>Novo, incerto, poucos entendem. Muda o tempo todo.</td><td>Experimentar; construir com agilidade.</td></tr>
+<tr><td>II Sob medida</td><td>0,18 a 0,39</td><td>Feito sob encomenda; cada um faz o seu.</td><td>Construir ou contratar sob medida; aprender.</td></tr>
+<tr><td>III Produto</td><td>0,40 a 0,69</td><td>Existem produtos prontos para comparar.</td><td>Comprar ou alugar; foco em recursos e confiabilidade.</td></tr>
+<tr><td>IV Commodity</td><td>0,70 a 1,00</td><td>Padrão, em escala; vira serviço ou utilidade.</td><td>Consumir pronto; foco em custo e disponibilidade.</td></tr>
+</table>
+<h3>Os símbolos do desenho</h3>
+<table class="leg"><caption>O que cada símbolo quer dizer</caption>
+<tr><th>Símbolo</th><th>Significado</th></tr>
+<tr><td>Círculo branco com borda preta e nome ao lado</td><td><b>Componente</b>: uma peça do sistema, na posição de hoje.</td></tr>
+<tr><td>Texto em negrito no alto, sem círculo</td><td><b>Âncora</b>: quem precisa do sistema (o usuário) e o que ele precisa. É de onde a leitura começa.</td></tr>
+<tr><td>Texto em negrito solto no meio do mapa</td><td><b>Nota</b> do autor sobre um ponto (por exemplo, uma inércia ou uma gênese).</td></tr>
+<tr><td>Linha cinza ligando dois componentes</td><td><b>Dependência</b>: o de cima precisa do de baixo para funcionar.</td></tr>
+<tr><td>Círculo de borda vermelha, com nome em vermelho</td><td><b>Posição futura</b> do componente (previsão de evolução).</td></tr>
+<tr><td>Seta tracejada vermelha</td><td><b>Movimento previsto</b>: do lugar de hoje até a posição futura.</td></tr>
+<tr><td>Linha vermelha</td><td>A mesma dependência, traçada até a <b>posição futura</b> do componente que evolui.</td></tr>
+<tr><td>Barra preta vertical sobre um componente</td><td><b>Inércia</b>: algo resiste à mudança (contrato, regra, hábito, falta de acesso).</td></tr>
+<tr><td>Faixas cinza e linhas pontilhadas verticais</td><td>Separam os quatro estágios de evolução.</td></tr>
+</table>
+<h3>Como ler, em quatro passos</h3>
+<ol>
+<li>Comece pelas <b>âncoras</b> no alto: quem precisa do quê.</li>
+<li>Desça pelas <b>linhas cinza</b>: do que cada coisa depende.</li>
+<li>Olhe a <b>posição horizontal</b> de cada peça: o que é novidade e o que já é padrão.</li>
+<li>Procure o que está <b>em vermelho</b> (vai mudar) e as <b>barras pretas</b> (resiste). É onde a decisão pesa.</li>
+</ol>
+<p class="aviso"><b>Cuidado:</b> a posição de cada peça é julgamento do autor, apoiado nas evidências citadas na interpretação.
+O mapa ajuda a decidir; não decide. Se o desenho tiver rótulos sobrepostos, use a tabela "Dados do mapa" (mesma informação em texto).</p>
+</section>
+<h2>Dados do mapa</h2><table><caption>Componentes (mesma informação do desenho, em texto)</caption><tr><th>Nome</th><th>Tipo</th><th>Visibilidade</th><th>Maturidade</th><th>Estágio</th><th>Inércia</th><th>Decoradores</th></tr><tr><td>Desenvolvedor</td><td>anchor</td><td>0.95</td><td>0.50</td><td></td><td></td><td></td></tr><tr><td>Claude Code e Codex</td><td>component</td><td>0.88</td><td>0.80</td><td>Commodity</td><td></td><td></td></tr><tr><td>Linha de status e jev-explain</td><td>component</td><td>0.66</td><td>0.55</td><td>Produto</td><td></td><td></td></tr><tr><td>Proxy de roteamento</td><td>component</td><td>0.72</td><td>0.45</td><td>Produto</td><td></td><td></td></tr><tr><td>Decisão por turno</td><td>component</td><td>0.65</td><td>0.35</td><td>Sob medida</td><td></td><td></td></tr><tr><td>Máscara de dado pessoal</td><td>component</td><td>0.60</td><td>0.40</td><td>Produto</td><td></td><td></td></tr><tr><td>Jev da TypeSafe</td><td>component</td><td>0.55</td><td>0.60</td><td>Produto</td><td></td><td></td></tr><tr><td>SDK TypeSafe</td><td>component</td><td>0.35</td><td>0.60</td><td>Produto</td><td></td><td></td></tr><tr><td>Versão fixa do Jev</td><td>component</td><td>0.38</td><td>0.62</td><td>Produto</td><td></td><td></td></tr><tr><td>Registro de chamadas ao Jev</td><td>component</td><td>0.42</td><td>0.55</td><td>Produto</td><td></td><td></td></tr><tr><td>Log de avaliação e replay</td><td>component</td><td>0.48</td><td>0.30</td><td>Sob medida</td><td></td><td></td></tr><tr><td>Modelos Claude por camada</td><td>component</td><td>0.25</td><td>0.90</td><td>Commodity</td><td></td><td></td></tr><tr><td>Login do CLI assinatura</td><td>component</td><td>0.30</td><td>0.85</td><td>Commodity</td><td></td><td></td></tr><tr><td>Node.js</td><td>component</td><td>0.20</td><td>0.92</td><td>Commodity</td><td></td><td></td></tr><tr><td>Testes automatizados</td><td>component</td><td>0.40</td><td>0.65</td><td>Produto</td><td></td><td></td></tr></table><h3>Dependências</h3><ul><li>Desenvolvedor depende de Claude Code e Codex</li><li>Desenvolvedor depende de Linha de status e jev-explain</li><li>Claude Code e Codex depende de Proxy de roteamento</li><li>Claude Code e Codex depende de Login do CLI assinatura</li><li>Proxy de roteamento depende de Decisão por turno</li><li>Proxy de roteamento depende de Máscara de dado pessoal</li><li>Proxy de roteamento depende de Registro de chamadas ao Jev</li><li>Proxy de roteamento depende de Log de avaliação e replay</li><li>Proxy de roteamento depende de Linha de status e jev-explain</li><li>Proxy de roteamento depende de Node.js</li><li>Decisão por turno depende de Jev da TypeSafe</li><li>Decisão por turno depende de Modelos Claude por camada</li><li>Máscara de dado pessoal depende de Jev da TypeSafe</li><li>Jev da TypeSafe depende de SDK TypeSafe</li><li>Jev da TypeSafe depende de Versão fixa do Jev</li><li>Desenvolvedor depende de Testes automatizados</li></ul><h3>Movimentos previstos</h3><ul><li>Decisão por turno: vai para 0.55</li><li>Máscara de dado pessoal: vai para 0.60</li><li>Log de avaliação e replay: vai para 0.55</li></ul>
+<h2>Validação</h2><ul><li>nenhum</li></ul>
+<h2>Texto do mapa (OWM)</h2><pre>title jev-router: roteamento de modelo por turno (2026-12-27)
+anchor Desenvolvedor [0.95, 0.50]
+component Claude Code e Codex [0.88, 0.80]
+component Linha de status e jev-explain [0.66, 0.55]
+component Proxy de roteamento [0.72, 0.45]
+component Decisão por turno [0.65, 0.35]
+component Máscara de dado pessoal [0.60, 0.40]
+component Jev da TypeSafe [0.55, 0.60]
+component SDK TypeSafe [0.35, 0.60]
+component Versão fixa do Jev [0.38, 0.62]
+component Registro de chamadas ao Jev [0.42, 0.55]
+component Log de avaliação e replay [0.48, 0.30]
+component Modelos Claude por camada [0.25, 0.90]
+component Login do CLI assinatura [0.30, 0.85]
+component Node.js [0.20, 0.92]
+component Testes automatizados [0.40, 0.65]
+Desenvolvedor-&gt;Claude Code e Codex
+Desenvolvedor-&gt;Linha de status e jev-explain
+Claude Code e Codex-&gt;Proxy de roteamento
+Claude Code e Codex-&gt;Login do CLI assinatura
+Proxy de roteamento-&gt;Decisão por turno
+Proxy de roteamento-&gt;Máscara de dado pessoal
+Proxy de roteamento-&gt;Registro de chamadas ao Jev
+Proxy de roteamento-&gt;Log de avaliação e replay
+Proxy de roteamento-&gt;Linha de status e jev-explain
+Proxy de roteamento-&gt;Node.js
+Decisão por turno-&gt;Jev da TypeSafe
+Decisão por turno-&gt;Modelos Claude por camada
+Máscara de dado pessoal-&gt;Jev da TypeSafe
+Jev da TypeSafe-&gt;SDK TypeSafe
+Jev da TypeSafe-&gt;Versão fixa do Jev
+Desenvolvedor-&gt;Testes automatizados
+evolve Decisão por turno 0.55
+evolve Máscara de dado pessoal 0.60
+evolve Log de avaliação e replay 0.55
+</pre>
+</body></html>

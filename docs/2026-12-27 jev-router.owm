@@ -1,0 +1,35 @@
+title jev-router: roteamento de modelo por turno (2026-12-27)
+anchor Desenvolvedor [0.95, 0.50]
+component Claude Code e Codex [0.88, 0.80]
+component Linha de status e jev-explain [0.66, 0.55]
+component Proxy de roteamento [0.72, 0.45]
+component Decisão por turno [0.65, 0.35]
+component Máscara de dado pessoal [0.60, 0.40]
+component Jev da TypeSafe [0.55, 0.60]
+component SDK TypeSafe [0.35, 0.60]
+component Versão fixa do Jev [0.38, 0.62]
+component Registro de chamadas ao Jev [0.42, 0.55]
+component Log de avaliação e replay [0.48, 0.30]
+component Modelos Claude por camada [0.25, 0.90]
+component Login do CLI assinatura [0.30, 0.85]
+component Node.js [0.20, 0.92]
+component Testes automatizados [0.40, 0.65]
+Desenvolvedor->Claude Code e Codex
+Desenvolvedor->Linha de status e jev-explain
+Claude Code e Codex->Proxy de roteamento
+Claude Code e Codex->Login do CLI assinatura
+Proxy de roteamento->Decisão por turno
+Proxy de roteamento->Máscara de dado pessoal
+Proxy de roteamento->Registro de chamadas ao Jev
+Proxy de roteamento->Log de avaliação e replay
+Proxy de roteamento->Linha de status e jev-explain
+Proxy de roteamento->Node.js
+Decisão por turno->Jev da TypeSafe
+Decisão por turno->Modelos Claude por camada
+Máscara de dado pessoal->Jev da TypeSafe
+Jev da TypeSafe->SDK TypeSafe
+Jev da TypeSafe->Versão fixa do Jev
+Desenvolvedor->Testes automatizados
+evolve Decisão por turno 0.55
+evolve Máscara de dado pessoal 0.60
+evolve Log de avaliação e replay 0.55
