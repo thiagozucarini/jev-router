@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 import { logCall, origemDaChamada } from "../src/callog.mjs";
 import { askJev } from "../src/router.mjs";
 
@@ -47,6 +48,28 @@ test("askJev registra a chamada com a origem quando falha sem chave", async () =
     assert.equal(rec.ok, false);
     assert.ok(!readFileSync(file, "utf-8").includes("pedido de teste"));
   } finally {
+    process.env = saved;
+  }
+});
+
+test("askJev manda a versão fixa do Jev, não o alias jev-latest", async () => {
+  const saved = { ...process.env };
+  const fetchReal = globalThis.fetch;
+  let corpo;
+  try {
+    delete process.env.TYPESAFE_DEFAULT_MODEL;
+    process.env.JEV_API_KEY = "teste";
+    process.env.JEV_CALL_LOG = tmp();
+    globalThis.fetch = async (_url, init) => {
+      corpo = init.body;
+      return new Response("{}", { status: 400 });
+    };
+    const { askJev: novo } = await import("../src/router.mjs?versao-fixa");
+    await novo({ prompt: "oi", current: "sonnet", contextTokens: 0, models: [{ id: "claude-haiku-5-5" }] });
+    const texto = typeof corpo === "string" ? corpo : zstdDecompressSync(Buffer.from(corpo)).toString("utf-8");
+    assert.equal(JSON.parse(texto).model, "jev-1.16.0");
+  } finally {
+    globalThis.fetch = fetchReal;
     process.env = saved;
   }
 });

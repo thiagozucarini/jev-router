@@ -2,6 +2,7 @@ import { TypeSafeClient } from "@typesafe-ai/sdk";
 import {
   COMPLEXITY_MAX_SCORE,
   CONTEXT_WINDOW_TOKENS,
+  JEV_MODEL,
   QUESTIONS,
   questionForModels,
   THRESHOLDS,
@@ -18,6 +19,7 @@ let client;
 function getClient() {
   client ??= new TypeSafeClient({
     apiKey: process.env.JEV_API_KEY ?? process.env.TYPESAFE_API_KEY,
+    defaultModel: process.env.TYPESAFE_DEFAULT_MODEL || JEV_MODEL,
     timeout: THRESHOLDS.jevTimeoutMs,
     retry: { maxRetries: THRESHOLDS.jevMaxRetries, backoffInitialMs: 150, backoffMaxMs: 400 },
     logLevel: "warn", // never "debug": request bodies contain the user's prompt
