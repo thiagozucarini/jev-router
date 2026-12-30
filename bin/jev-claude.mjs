@@ -134,7 +134,8 @@ function resolveClaude() {
 }
 
 const args = process.argv.slice(2);
-args.push("--add-dir", ROOT);
+// `claude auth status` rejeita --add-dir e sai sem JSON; a extensão lê esse JSON.
+if (args[0] !== "auth") args.push("--add-dir", ROOT);
 const env = { ...process.env };
 
 const claude = resolveClaude();
@@ -168,7 +169,7 @@ if (process.env.JEV_API_KEY || process.env.TYPESAFE_API_KEY) {
     close();
     restoreSavedModel(savedModelBefore);
   });
-  args.push(...proxySettingsArgs(proxyUrl));
+  if (args[0] !== "auth") args.push(...proxySettingsArgs(proxyUrl));
   if (process.env.JEV_DEBUG && process.stdout.isTTY) {
     process.stderr.write(`[jev] routing decisions -> ${LOG_FILE}\n`);
   }
