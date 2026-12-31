@@ -30,9 +30,9 @@ async function proxy(t, { env = { JEV_CHEAP_FIRST: "1" }, complexity = 0.1 } = {
   const { port, close } = await startProxy({ upstreamURL: `http://127.0.0.1:${upstream.address().port}`, env, route: jev(complexity) });
   t.after(close);
   const url = `http://127.0.0.1:${port}`;
-  const send = async (session, messages) => {
+  const send = async (session, messages, headers = {}) => {
     const metadata = session ? { user_id: JSON.stringify({ session_id: session }) } : undefined;
-    await fetch(`${url}/v1/messages`, { method: "POST", body: JSON.stringify({ model: "jev-router", tools: [{ name: "Bash" }], metadata, messages }) }).then((r) => r.text());
+    await fetch(`${url}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ model: "jev-router", tools: [{ name: "Bash" }], metadata, messages }) }).then((r) => r.text());
     return seen.at(-1);
   };
   return { url, send };
@@ -147,4 +147,44 @@ test("defeito: o reinício zerava a contagem de erros seguidos e atrasava a subi
   await send("contagem", first);
   await send("contagem", [...first, ...loop(true)]);
   assert.match((await (await proxy(t)).send("contagem", [...first, ...loop(true), ...loop(true)])).model, /sonnet/);
+});
+
+// Formato capturado do Claude Code 2.1.358 em 2026-12-30: o resumo vira a primeira mensagem e a chave muda.
+const resumo = (text) => ({ role: "user", content: [{ type: "text", text: `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion.\n${text}` }] });
+const compactada = [resumo("A prova falhou e o usuário disse que não funcionou."), { role: "assistant", content: "ok" }, { role: "user", content: "segue" }];
+
+for (const [tier, complexity] of [["haiku", 0.1], ["sonnet", 0.6]]) {
+  test(`defeito: conversa compactada trocava ${tier} por opus`, async (t) => {
+    const { send } = await proxy(t, { complexity });
+    const before = await send(`compacta-${tier}`, first);
+    assert.match(before.model, new RegExp(tier));
+    assert.equal((await send(`compacta-${tier}`, compactada)).model, before.model);
+    // Segunda compactação, já com o proxy reiniciado.
+    const again = [resumo("Outro resumo."), ...compactada.slice(1)];
+    assert.equal((await (await proxy(t)).send(`compacta-${tier}`, again)).model, before.model);
+  });
+}
+
+test("defeito: compactação automática relia o resumo como pedido novo e trocava o modelo", async (t) => {
+  const { send } = await proxy(t, { complexity: 0.6 });
+  const before = await send("compacta-auto", first);
+  assert.match(before.model, /sonnet/);
+  assert.equal((await send("compacta-auto", [compactada[0]])).model, before.model);
+});
+
+test("compactação da conversa principal não herda o modelo de um subagente, nem o contrário", async (t) => {
+  const agent = { "x-claude-code-agent-id": "agente-1" };
+  const main = await (await proxy(t, { complexity: 0.6 })).send("compacta-agente", first);
+  const sub = await (await proxy(t)).send("compacta-agente", [{ role: "user", content: "tarefa do subagente" }], agent);
+  assert.match(main.model, /sonnet/);
+  assert.match(sub.model, /haiku/);
+  const { send } = await proxy(t);
+  assert.equal((await send("compacta-agente", compactada)).model, main.model);
+  assert.equal((await send("compacta-agente", [resumo("Do subagente."), ...compactada.slice(1)], agent)).model, sub.model);
+});
+
+test("sem o resumo da compactação, conversa longa desconhecida não herda o modelo da sessão", async (t) => {
+  const { send } = await proxy(t);
+  await send("compacta-nao", first);
+  assert.match((await send("compacta-nao", [{ role: "user", content: "outra conversa" }, ...second.slice(1)])).model, /opus/);
 });

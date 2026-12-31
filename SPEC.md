@@ -80,6 +80,8 @@ Defeito: o proxy guardava o modelo da conversa só na memória. Reiniciado, ou c
 - Opus continua como padrão quando não há estado gravado, a camada não está liberada ou o pedido não traz id de sessão.
 - Vale nos dois braços do sorteio. **Na leitura do `ab`, separe os turnos de antes e de depois desta data.** Sessões abertas antes dela seguem com o código antigo até serem reabertas.
 
-Fora de escopo: conversa compactada ou retomada com outra chave (continua em opus); a mesma sessão aberta em dois terminais (cada proxy segue a própria memória); modelo que sai do catálogo no meio de um turno reiniciado (corrige-se no turno seguinte); a regra da palavra "prova"; os cortes.
+- Conversa compactada (2026-12-30, 20:06): quando a compactação põe um resumo no lugar da primeira mensagem, a chave muda e o modelo se perdia. O último estado fica gravado também por sessão e subagente (cabeçalho `x-claude-code-agent-id`), e só a conversa que começa com o resumo do Claude Code o herda. Vale nos dois braços; anote esta hora na leitura do `ab`.
+
+Fora de escopo: conversa retomada com outra chave sem o resumo da compactação (continua em opus); a mesma sessão aberta em dois terminais (cada proxy segue a própria memória); modelo que sai do catálogo no meio de um turno reiniciado (corrige-se no turno seguinte); a regra da palavra "prova"; os cortes.
 
 Pronto quando: `npm test` -> 0 falhas, com os testes de `test/estado.test.mjs`.

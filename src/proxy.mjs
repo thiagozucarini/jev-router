@@ -257,11 +257,23 @@ export function wireModel(id, upstreamURL) {
 }
 
 /**
+ * A compactação põe um resumo no lugar da primeira mensagem, e a chave da conversa muda. Esta outra chave
+ * não muda: é a sessão mais o subagente, se houver. Guarda o último estado, que só a conversa compactada herda.
+ */
+const lineKey = (session, agent = "") => shortHash(`linha|${session}|${agent}`);
+const COMPACTED = "This session is being continued from a previous conversation";
+function isCompacted(body) {
+  const content = body?.messages?.[0]?.content;
+  const texts = Array.isArray(content) ? content.map((b) => b?.text) : [content];
+  return texts.some((t) => typeof t === "string" && t.startsWith(COMPACTED));
+}
+
+/**
  * O estado da conversa fica também em disco, para sobreviver ao reinício do proxy e à saída do Map.
  * Sem id de sessão não se grava: a chave seria só o texto, igual em conversas diferentes.
  */
-function restoreState(key, session) {
-  const saved = session ? readStatus(`conv-${key}`) : null;
+function restoreState(key, session, previous) {
+  const saved = session ? (readStatus(`conv-${key}`) ?? (previous && readStatus(`conv-${previous}`))) : null;
   if (!availableTiers().includes(saved?.tier)) return { tier: null };
   const { tier, model, effort, escalated, capStreak } = saved;
   return {
@@ -274,8 +286,9 @@ function restoreState(key, session) {
   };
 }
 
-function saveState(key, session, { tier, model, effort, escalated, capStreak }) {
-  if (session && tier) writeStatus(`conv-${key}`, { tier, model, effort, escalated, capStreak });
+function saveState(key, line, session, { tier, model, effort, escalated, capStreak }) {
+  if (!session || !tier) return;
+  for (const id of [key, line]) writeStatus(`conv-${id}`, { tier, model, effort, escalated, capStreak });
 }
 
 export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = askJev, env = process.env } = {}) {
@@ -298,7 +311,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
   };
   if (evalCfg) process.once("exit", finishAll);
   const catalog = new Map();
-  const stateFor = (key, session) => {
+  const stateFor = (key, session, previous) => {
     let s = convos.get(key);
     if (!s) {
       if (convos.size > 50) {
@@ -306,7 +319,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
         finishTurn(oldest, convos.get(oldest));
         convos.delete(oldest);
       }
-      convos.set(key, (s = restoreState(key, session)));
+      convos.set(key, (s = restoreState(key, session, previous)));
     }
     return s;
   };
@@ -349,7 +362,8 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
             }
           } else {
             const key = conversationKey(body);
-            const state = stateFor(key, sessionOf(body));
+            const line = lineKey(sessionOf(body), req.headers["x-claude-code-agent-id"]);
+            const state = stateFor(key, sessionOf(body), isCompacted(body) ? line : null);
             // What the prompt cache was built on, which is what a downgrade would discard.
             const current = state.tier ?? "opus";
             const prompt = newTurnPrompt(body);
@@ -395,7 +409,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               // A correção já é a subida do turno.
               state.escalated = reason === "cheap-first-corrected";
               state.capStreak = 0;
-              saveState(key, sessionOf(body), state);
+              saveState(key, line, sessionOf(body), state);
               const bodyHash = evalCfg ? shortHash(JSON.stringify(body.messages)) : null;
               if (evalCfg && state.turn && state.turn.lastHash === bodyHash) {
                 // The same opening request again: Claude Code retrying after an API error.
@@ -482,7 +496,7 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
                     if (cheapFirst) state.capStreak = 0;
                     state.escalated = true;
                   }
-                  if (trouble || state.capStreak !== streak) saveState(key, sessionOf(body), state);
+                  if (trouble || state.capStreak !== streak) saveState(key, line, sessionOf(body), state);
                 }
               }
             }
