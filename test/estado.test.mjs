@@ -188,3 +188,33 @@ test("sem o resumo da compactação, conversa longa desconhecida não herda o mo
   await send("compacta-nao", first);
   assert.match((await send("compacta-nao", [{ role: "user", content: "outra conversa" }, ...second.slice(1)])).model, /opus/);
 });
+
+// Revisão independente de 4da0bd3 (2026-12-30): o resumo não é pedido do usuário, e a marca do Artifact fica na frente.
+const RESUMO = "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion.\n";
+
+test("defeito: o resumo da compactação automática, lido como pedido, trocava haiku por opus", async (t) => {
+  const { send } = await proxy(t, { complexity: 0.1 });
+  const before = await send("ordem-resumo", first);
+  assert.match(before.model, /haiku/);
+  assert.match((await send("ordem-resumo", [resumo("Pedido anterior: use opus para isto.")])).model, /haiku/);
+});
+
+test("defeito: marca de Artifact na frente do resumo escondia a compactação", async (t) => {
+  const { send } = await proxy(t, { complexity: 0.1 });
+  const before = await send("marca", first);
+  const marcada = [{ role: "user", content: `<artifact-content-authored-by-others/>\nAutor: outra pessoa\n${RESUMO}texto` }, ...compactada.slice(1)];
+  assert.equal((await send("marca", marcada)).model, before.model);
+});
+
+test("defeito: resumo em texto puro (sem blocos) não era reconhecido", async (t) => {
+  const { send } = await proxy(t, { complexity: 0.1 });
+  const before = await send("texto-puro", first);
+  assert.equal((await send("texto-puro", [{ role: "user", content: `${RESUMO}texto` }, { role: "user", content: "segue" }])).model, before.model);
+});
+
+test("a compactação herda o modelo da própria sessão, não da última sessão aberta", async (t) => {
+  await (await proxy(t, { complexity: 0.6 })).send("sessao-a", first);
+  await (await proxy(t, { complexity: 0.1 })).send("sessao-b", first);
+  const { send } = await proxy(t);
+  assert.match((await send("sessao-a", compactada)).model, /sonnet/);
+});

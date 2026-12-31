@@ -262,10 +262,13 @@ export function wireModel(id, upstreamURL) {
  */
 const lineKey = (session, agent = "") => shortHash(`linha|${session}|${agent}`);
 const COMPACTED = "This session is being continued from a previous conversation";
+// Uma marca de duas linhas que o Claude Code põe na frente quando a conversa leu Artifact de outra pessoa.
+const ARTIFACT_MARK = /^<artifact-content-authored-by-others\/>\n[^\n]*\n/;
+const compactedText = (t) => typeof t === "string" && t.replace(ARTIFACT_MARK, "").startsWith(COMPACTED);
 function isCompacted(body) {
   const content = body?.messages?.[0]?.content;
   const texts = Array.isArray(content) ? content.map((b) => b?.text) : [content];
-  return texts.some((t) => typeof t === "string" && t.startsWith(COMPACTED));
+  return texts.some(compactedText);
 }
 
 /**
@@ -386,6 +389,8 @@ export async function startProxy({ upstreamURL = ANTHROPIC_BASE_URL, route = ask
               const { tier, reason } = decide({
                 thresholds: arm === "antigo" ? { complexSonnetAt: Infinity } : undefined,
                 prompt,
+                // O resumo da compactação automática é o próprio pedido: não é ordem do usuário.
+                override: compactedText(prompt) ? null : undefined,
                 jev: tierAnswer,
                 current,
                 available,
