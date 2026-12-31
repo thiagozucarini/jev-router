@@ -133,9 +133,17 @@ function resolveClaude() {
   return null;
 }
 
+// Subcomandos do `claude --help` (2.1.358) que rejeitam --add-dir e --settings com "unknown option".
+// Vão ao claude como vieram, sem proxy. `agents` aceita as duas opções e fica de fora.
+// shortcut: lista fixa, só vê o 1º argumento; rever quando o Claude Code ganhar subcomando novo.
+const SUBCOMMANDS = new Set(
+  ("accept-program attach auth auto-mode doctor gateway import install kill logs mcp plugin plugins " +
+    "purge respawn rm setup-token stop ultrareview update upgrade").split(" "),
+);
+
 const args = process.argv.slice(2);
-// `claude auth status` rejeita --add-dir e sai sem JSON; a extensão lê esse JSON.
-if (args[0] !== "auth") args.push("--add-dir", ROOT);
+const subcommand = SUBCOMMANDS.has(args[0]);
+if (!subcommand) args.push("--add-dir", ROOT);
 const env = { ...process.env };
 
 const claude = resolveClaude();
@@ -148,7 +156,9 @@ if (!claude) {
   process.exit(1);
 }
 
-if (process.env.JEV_API_KEY || process.env.TYPESAFE_API_KEY) {
+if (subcommand) {
+  // Nada a rotear.
+} else if (process.env.JEV_API_KEY || process.env.TYPESAFE_API_KEY) {
   const settingsEnv = readClaudeSettingsEnv();
   const upstreamURL =
     process.env.JEV_UPSTREAM_URL ||
@@ -169,7 +179,7 @@ if (process.env.JEV_API_KEY || process.env.TYPESAFE_API_KEY) {
     close();
     restoreSavedModel(savedModelBefore);
   });
-  if (args[0] !== "auth") args.push(...proxySettingsArgs(proxyUrl));
+  args.push(...proxySettingsArgs(proxyUrl));
   if (process.env.JEV_DEBUG && process.stdout.isTTY) {
     process.stderr.write(`[jev] routing decisions -> ${LOG_FILE}\n`);
   }
